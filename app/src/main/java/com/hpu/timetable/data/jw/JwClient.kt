@@ -95,18 +95,24 @@ class JwClient(private val cookieJar: PersistCookieJar) {
     suspend fun fetchCourses(): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
         catching {
             // 先走 eams 登录入口，让 CAS 完成一次票据交换（直接访问课表页会被反复挡回）
+            var loginUrl = ""
             catching {
                 client.newCall(
                     Request.Builder()
                         .url("http://zhjw.hpu.edu.cn/eams/login.action")
                         .header("User-Agent", ua)
                         .build()
-                ).execute().use { it.body?.string() }
+                ).execute().use {
+                    loginUrl = it.request.url.toString()
+                    it.body?.string()
+                }
             }
             val entry = "http://zhjw.hpu.edu.cn/eams/courseTableForStd.action"
+            var entryUrl = entry
             val page = client.newCall(
                 Request.Builder().url(entry).header("User-Agent", ua).build()
             ).execute().use { resp ->
+                entryUrl = resp.request.url.toString()
                 if (!resp.isSuccessful) error("教务入口 HTTP " + resp.code)
                 resp.body?.string().orEmpty()
             }
@@ -118,7 +124,20 @@ class JwClient(private val cookieJar: PersistCookieJar) {
             com.hpu.timetable.AppLog.d("HPU_JW", "page len=" + page.length + " hasLogin=" + page.contains("login.action") + " hasAct=" + page.contains("TaskActivity"))
             val ids = Regex("""addInput\(form,\s*"ids"\s*,\s*"(\d+)""")
                 .find(page)?.groupValues?.get(1)
-                ?: error("找不到学生 ids（页面 len=" + page.length + "）")
+            if (ids == null) {
+                // 既不是登录页也不是限流页，却没有 ids：把落地 URL 和页面特征落盘（release 也写），
+                // 否则下次只能靠长度猜是哪种页面
+                com.hpu.timetable.AppLog.event(
+                    "jw",
+                    "找不到 ids entryUrl=" + entryUrl + " loginUrl=" + loginUrl +
+                        " len=" + page.length +
+                        " title=" + (Regex("<title>(.*?)</title>", DOT)
+                            .find(page)?.groupValues?.get(1)?.trim() ?: "") +
+                        " text=" + page.replace(Regex("<[^>]+>"), " ")
+                            .replace(Regex("\\s+"), " ").trim().take(240),
+                )
+                error("找不到学生 ids（页面 len=" + page.length + "）")
+            }
 
             val form = FormBody.Builder()
                 .add("ignoreHead", "1")
