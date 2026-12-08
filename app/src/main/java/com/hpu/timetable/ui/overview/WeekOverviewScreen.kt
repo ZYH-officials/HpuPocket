@@ -65,8 +65,7 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
         }
         Text(
             "下周概览",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
         val fmt = DateTimeFormatter.ofPattern("M/d")
@@ -86,7 +85,7 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
@@ -142,7 +141,7 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow),
                     ) {
                         dayCourses.forEachIndexed { i, c ->
@@ -196,7 +195,7 @@ private fun CourseLine(c: CourseInstance) {
         if (c.span > 1) {
             Text(
                 "连" + c.span + "节",
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
         }

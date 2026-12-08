@@ -126,8 +126,7 @@ fun HomeworkScreen(onBack: () -> Unit) {
 
         Text(
             "作业",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
         Text(
@@ -296,7 +295,7 @@ private fun Notice(text: String, action: String?, onAction: () -> Unit) {
 private fun HwCard(h: HwItem) {
     Column(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {

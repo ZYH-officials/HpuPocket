@@ -67,8 +67,7 @@ fun NoticeScreen(
         }
         Text(
             "公告",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
         if (notices.isEmpty()) {

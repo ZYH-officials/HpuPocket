@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.TimetableRepository
+import com.materialkolor.ktx.contrastRatio
+import com.materialkolor.ktx.darken
+import com.materialkolor.ktx.harmonize
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -59,13 +62,16 @@ import java.time.format.DateTimeFormatter
 private val DAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val BIG_TIMES = listOf("08:00", "10:00", "14:30", "16:30", "19:00")
 private val BIG_ENDS = listOf("09:40", "11:40", "16:10", "18:10", "20:40")
-private val TIME_COL_W = 32.dp
+private val TIME_COL_W = 36.dp
 private val HEADER_H = 22.dp
 private const val TOTAL_WEEKS = 20
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleScreen(instances: List<CourseInstance>) {
+fun ScheduleScreen(
+    instances: List<CourseInstance>,
+    onRemoveCustom: (Long) -> Unit = {},
+) {
     var today by remember { mutableStateOf(LocalDate.now()) }
     // 整点分钟对齐刷新：页面挂着跨天时，日期/周次也要跟着走
     LaunchedEffect(Unit) {
@@ -83,6 +89,7 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
     ) { TOTAL_WEEKS }
     val week = pagerState.currentPage + 1
     var selected by remember { mutableStateOf<CourseInstance?>(null) }
+    var pendingRemove by remember { mutableStateOf<CourseInstance?>(null) }
 
     val todayItems = remember(currentWeek, instances) {
         instances.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
@@ -97,7 +104,7 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
                 todayDay = todayDay,
             )
         },
-        sheetPeekHeight = 104.dp,
+        sheetPeekHeight = 200.dp,
         sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         sheetShadowElevation = 12.dp,
         sheetDragHandle = {
@@ -189,10 +196,11 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
                         ) {
                             Text(
                                 BIG_TIMES[b - 1],
-                                fontSize = 8.sp,
-                                lineHeight = 9.sp,
+                                fontSize = 10.sp,
+                                lineHeight = 11.sp,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Clip,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             )
                         }
@@ -247,12 +255,41 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
     }
 
     selected?.let { item ->
-        CourseDetailDialog(item = item, all = instances, onDismiss = { selected = null })
+        CourseDetailDialog(
+            item = item,
+            all = instances,
+            onDismiss = { selected = null },
+            onRemove = {
+                selected = null
+                pendingRemove = it
+            },
+        )
+    }
+    pendingRemove?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("删除手动课程") },
+            text = { Text("「" + item.course + "」将从课表中移除，确定删除？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemoveCustom(item.customId)
+                    pendingRemove = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) { Text("取消") }
+            },
+        )
     }
 }
 
 @Composable
-private fun CourseDetailDialog(item: CourseInstance, all: List<CourseInstance>, onDismiss: () -> Unit) {
+private fun CourseDetailDialog(
+    item: CourseInstance,
+    all: List<CourseInstance>,
+    onDismiss: () -> Unit,
+    onRemove: (CourseInstance) -> Unit = {},
+) {
     val weeks = remember(item) {
         all.filter {
             it.course == item.course && it.day == item.day && it.big == item.big && it.room == item.room
@@ -260,7 +297,16 @@ private fun CourseDetailDialog(item: CourseInstance, all: List<CourseInstance>, 
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (item.customId != 0L) {
+                    TextButton(onClick = { onRemove(item) }) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+        },
         title = { Text(item.course, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column {
@@ -359,7 +405,7 @@ private fun TodayOverview(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 18.dp),
+            .padding(bottom = 96.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -577,9 +623,9 @@ private fun CourseCard(item: CourseInstance, modifier: Modifier = Modifier, onCl
             Text(
                 (if (item.span > 1) "第" + item.big + "-" + (item.big + item.span - 1) + "节\n" else "") +
                     roomLabel(item.room),
-                fontSize = 9.sp,
-                lineHeight = 10.5.sp,
-                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 10.sp,
+                lineHeight = 11.5.sp,
+                color = Color.White,
                 textAlign = TextAlign.Center,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -603,20 +649,38 @@ private fun roomLabel(room: String): String {
     return noPrefix.takeLast(6)
 }
 
-/** 按课程类型分配固定色板，比按名字 hash 更协调 */
+/** 按课程类型分配固定色板，比按名字 hash 更协调。色值须与白字保持 ≥4.5:1（设计规范 §4.4），调整前先验算 */
 private val FALLBACK_COLORS = listOf(
-    Color(0xFF6A7BC0), Color(0xFF4C9BB5), Color(0xFF7A9E4E),
-    Color(0xFFC08A4A), Color(0xFFB3668A), Color(0xFF5D8FA8),
+    Color(0xFF6372B3), Color(0xFF3E7E93), Color(0xFF627E3E),
+    Color(0xFF986D3A), Color(0xFFA75F81), Color(0xFF507B90),
 )
 
-internal fun courseColor(name: String): Color = when {
+/**
+ * 课程格子的实际用色：固定色板向主题主色和谐化，再压暗到白字对比度 ≥4.5:1（规范 §4.4）。
+ * 只调色相偏移，课程之间的区分度仍然保留。
+ */
+@Composable
+internal fun courseColor(name: String): Color =
+    tuneForWhiteText(baseCourseColor(name), MaterialTheme.colorScheme.primary)
+
+private fun tuneForWhiteText(base: Color, primary: Color): Color {
+    var color = base.harmonize(primary)
+    var guard = 0
+    while (color.contrastRatio(Color.White) < 4.5 && guard < 24) {
+        color = color.darken(1.06f)
+        guard++
+    }
+    return color
+}
+
+internal fun baseCourseColor(name: String): Color = when {
     name.contains("高等数学") || name.contains("数学") -> Color(0xFF5A6AC4)
-    name.contains("线性") -> Color(0xFF3F8FB8)
-    name.contains("外语") || name.contains("英语") -> Color(0xFFC98A45)
-    name.contains("思想政治") || name.contains("思想道德") || name.contains("形势") -> Color(0xFF3E9E7E)
-    name.contains("体育") -> Color(0xFF2E9B8F)
+    name.contains("线性") -> Color(0xFF377DA1)
+    name.contains("外语") || name.contains("英语") -> Color(0xFF9C6B35)
+    name.contains("思想政治") || name.contains("思想道德") || name.contains("形势") -> Color(0xFF338369)
+    name.contains("体育") -> Color(0xFF278379)
     name.contains("心理") -> Color(0xFF7B62B0)
-    name.contains("职业生涯") || name.contains("就业") -> Color(0xFFBB6E52)
+    name.contains("职业生涯") || name.contains("就业") -> Color(0xFFA9644A)
     name.contains("计算思维") -> Color(0xFF3F76B8)
     name.contains("人工智能") -> Color(0xFFA85A88)
     name.contains("实验") -> Color(0xFF626D9E)

@@ -15,4 +15,6 @@ data class CourseInstance(
     val slotFrom: Int = 0,
     /** 结束小节（1-based） */
     val slotTo: Int = 0,
+    /** 手动课程的 id，0 表示来自教务/实验课，不可删 */
+    val customId: Long = 0,
 )

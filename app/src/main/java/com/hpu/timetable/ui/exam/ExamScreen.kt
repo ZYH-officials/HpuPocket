@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +48,8 @@ fun ExamScreen(
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var pasting by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
 
     suspend fun refresh(allowLogin: Boolean) {
         if (refreshing) return
@@ -82,6 +86,9 @@ fun ExamScreen(
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回", fontSize = 14.sp) }
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { input = ""; pasting = true }) {
+                Text("粘贴", fontSize = 13.sp)
+            }
             TextButton(
                 onClick = {
                     scope.launch { refresh(true) }
@@ -100,8 +107,7 @@ fun ExamScreen(
         }
         Text(
             "考试安排",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
 
@@ -133,7 +139,7 @@ fun ExamScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
@@ -182,6 +188,45 @@ fun ExamScreen(
             }
             Spacer(Modifier.height(30.dp))
         }
+    }
+
+    if (pasting) {
+        AlertDialog(
+            onDismissRequest = { pasting = false },
+            title = { Text("粘贴考试页面 HTML") },
+            text = {
+                Column {
+                    Text(
+                        "浏览器打开「我的考试」→ 查看网页源代码 → 全选复制 → 粘到这里",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 6,
+                        label = { Text("HTML") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = com.hpu.timetable.data.jw.ExamParser.parse(input)
+                    if (parsed.isNotEmpty()) {
+                        onUpdate(parsed)
+                        notice = "已从粘贴内容更新 " + parsed.size + " 条考试"
+                    } else {
+                        notice = "没解析到考试数据"
+                    }
+                    pasting = false
+                }) { Text("解析") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pasting = false }) { Text("取消") }
+            },
+        )
     }
 }
 

@@ -16,22 +16,16 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,12 +48,15 @@ import androidx.core.content.ContextCompat
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.NoticeRepository
 import com.hpu.timetable.data.Settings
+import com.hpu.timetable.data.ThemeStore
 import com.hpu.timetable.data.TimetableRepository
 import com.hpu.timetable.data.UserStore
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
 import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
+import com.hpu.timetable.ui.AddFabMenu
+import com.hpu.timetable.ui.FloatingNavBar
 import com.hpu.timetable.ui.login.LoginScreen
 import com.hpu.timetable.ui.profile.ProfileScreen
 import com.hpu.timetable.ui.schedule.ScheduleScreen
@@ -79,17 +76,29 @@ class MainActivity : ComponentActivity() {
         readNavIntent(intent)
         setContent {
             var themeMode by remember { mutableStateOf(Settings.themeMode(this)) }
+            var themeSeed by remember { mutableStateOf(ThemeStore.seed(this)) }
+            var themeStyle by remember { mutableStateOf(ThemeStore.style(this)) }
             val dark = when (themeMode) {
                 "dark" -> true
                 "light" -> false
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            HpuTimetableTheme(darkTheme = dark) {
+            HpuTimetableTheme(darkTheme = dark, seed = themeSeed, style = themeStyle) {
                 AppRoot(
                     themeMode = themeMode,
                     onThemeChange = {
                         Settings.setThemeMode(this, it)
                         themeMode = it
+                    },
+                    themeSeed = themeSeed,
+                    onThemeSeedChange = {
+                        ThemeStore.setSeed(this, it)
+                        themeSeed = it
+                    },
+                    themeStyle = themeStyle,
+                    onThemeStyleChange = {
+                        ThemeStore.setStyle(this, it)
+                        themeStyle = it
                     },
                 )
             }
@@ -116,15 +125,26 @@ object NavRequest {
 }
 
 @Composable
-private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
+private fun AppRoot(
+    themeMode: String,
+    onThemeChange: (String) -> Unit,
+    themeSeed: Int?,
+    onThemeSeedChange: (Int?) -> Unit,
+    themeStyle: String,
+    onThemeStyleChange: (String) -> Unit,
+) {
     val ctx = LocalContext.current
     var state by remember { mutableStateOf<UiState>(UiState.Loading) }
     var tab by remember { mutableIntStateOf(0) }
     var importing by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var askLab by remember { mutableStateOf(false) }
-    var quote by remember { mutableStateOf<com.hpu.timetable.ui.home.Quote?>(null) }
+    var quote by remember { mutableStateOf<com.hpu.timetable.ui.profile.Quote?>(null) }
     var quoteTick by remember { mutableIntStateOf(0) }
+    var todos by remember { mutableStateOf<List<com.hpu.timetable.data.TodoItem>>(emptyList()) }
+    var todoTick by remember { mutableIntStateOf(0) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    var addingTodo by remember { mutableStateOf(false) }
     var notices by remember { mutableStateOf(NoticeRepository.loadForDisplay(ctx)) }
     var noticeReadIds by remember { mutableStateOf(Settings.noticeReadIds(ctx)) }
     var noticeRefreshing by remember { mutableStateOf(false) }
@@ -191,8 +211,13 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
         NavRequest.page = null
     }
     LaunchedEffect(quoteTick) {
-        quote = com.hpu.timetable.ui.home.fetchHitokoto()
+        quote = com.hpu.timetable.ui.profile.fetchHitokoto()
     }
+    LaunchedEffect(todoTick) {
+        todos = com.hpu.timetable.data.TodoStore.list(ctx)
+    }
+    // 切页或开子页时收起新增菜单，避免浮层残留
+    LaunchedEffect(subPage, tab) { fabExpanded = false }
     LaunchedEffect(Unit) {
         noticeRefreshing = true
         NoticeRepository.refresh(ctx).onSuccess { notices = it }
@@ -248,12 +273,7 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }.onFailure { e ->
-                askWebLab = when (e) {
-                    is com.hpu.timetable.data.auth.ReloginCooldownException ->
-                        "刚重登过，" + e.waitSeconds + " 秒后再试"
-                    is com.hpu.timetable.data.auth.SessionExpiredException -> "登录已过期，请先重登"
-                    else -> e.message ?: "未知错误"
-                }
+                askWebLab = labFailReason(e)
             }
         }
     }
@@ -312,6 +332,24 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                 },
             )
         }
+        "todo" -> {
+            com.hpu.timetable.ui.todo.TodoScreen(
+                onBack = { subPage = null },
+                onChanged = { todoTick++ },
+            )
+        }
+        "addCourse" -> {
+            com.hpu.timetable.ui.course.AddCourseScreen(
+                onBack = { subPage = null },
+                onCoursesChanged = {
+                    val cached = TimetableRepository.loadCached(ctx)
+                    if (cached != null) {
+                        state = UiState.Ready(TimetableRepository.mergeLab(ctx, cached))
+                        NotifyScheduler.rescheduleAll(ctx)
+                    }
+                },
+            )
+        }
         "score" -> {
             com.hpu.timetable.ui.score.ScoreScreen(
                 onBack = { subPage = null; tab = 0 },
@@ -343,6 +381,10 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                 onOpenAbout = { subPage = "about" },
                 themeMode = themeMode,
                 onThemeChange = onThemeChange,
+                themeSeed = themeSeed,
+                onThemeSeedChange = onThemeSeedChange,
+                themeStyle = themeStyle,
+                onThemeStyleChange = onThemeStyleChange,
                 onImportLab = { runLabImport() },
                 onImportLabWeb = { subPage = null; importing = true },
                 onImportJson = { json ->
@@ -436,28 +478,6 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
         )
         else -> Scaffold(
             contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = tab == 0,
-                        onClick = { tab = 0 },
-                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                        label = { Text("首页") },
-                    )
-                    NavigationBarItem(
-                        selected = tab == 1,
-                        onClick = { tab = 1 },
-                        icon = { Icon(Icons.Filled.DateRange, contentDescription = null) },
-                        label = { Text("课表") },
-                    )
-                    NavigationBarItem(
-                        selected = tab == 2,
-                        onClick = { tab = 2 },
-                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                        label = { Text("我的") },
-                    )
-                }
-            },
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
                 AnimatedContent(
@@ -474,10 +494,7 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                         currentWeek = TimetableRepository.currentWeek(),
                         onOpenSchedule = { tab = 1 },
                         onOpenProfile = { tab = 2 },
-                        quote = quote,
-                        onRefreshQuote = { quoteTick++ },
                         exams = exams,
-                        onReloadExams = { subPage = "exam" },
                         onOpenExams = { subPage = "exam" },
                         onOpenScores = { subPage = "score" },
                         onOpenRooms = { subPage = "rooms" },
@@ -516,26 +533,30 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                                 }
                             }
                         },
-                        onPasteExams = { html ->
-                            val list = com.hpu.timetable.data.jw.ExamParser.parse(html)
-                            if (list.isNotEmpty()) {
-                                exams = list
-                                TimetableRepository.saveExams(ctx, list)
-                                android.widget.Toast.makeText(ctx, "已解析 " + list.size + " 条考试", android.widget.Toast.LENGTH_SHORT).show()
-                            } else {
-                                android.widget.Toast.makeText(ctx, "没解析到考试数据", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        },
                         notice = notices.firstOrNull(),
                         noticeUnread = notices.any { it.id !in noticeReadIds },
                         onOpenNotice = { subPage = "notices" },
+                        todos = todos,
+                        onOpenTodos = { subPage = "todo" },
                     )
-                    1 -> ScheduleScreen(s.courses)
+                    1 -> ScheduleScreen(
+                        instances = s.courses,
+                        onRemoveCustom = { id ->
+                            com.hpu.timetable.data.CustomCourseStore.remove(ctx, id)
+                            val cached = TimetableRepository.loadCached(ctx)
+                            if (cached != null) {
+                                state = UiState.Ready(TimetableRepository.mergeLab(ctx, cached))
+                                NotifyScheduler.rescheduleAll(ctx)
+                            }
+                        },
+                    )
                     else -> ProfileScreen(
                         refreshing = refreshing,
                         name = UserStore.name(ctx),
                         account = UserStore.account(ctx),
                         courseCount = s.courses.size,
+                        quote = quote,
+                        onRefreshQuote = { quoteTick++ },
                         onSemesterChanged = {
                             // 学期起点变了：按缓存重新合并一遍，属于旧学期的实验课会被跳过
                             state = UiState.Ready(
@@ -579,12 +600,13 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                                         val tip = if (labCount != null) {
                                             "课表已更新：" + merged.size + " 条，实验课 " + labCount + " 条"
                                         } else {
-                                            "课表已更新：" + merged.size + " 条（实验课表未刷新：" +
-                                                (lab.exceptionOrNull()?.message ?: "未知原因") + "）"
+                                            "课表已更新：" + merged.size + " 条，实验课表未刷新"
                                         }
                                         val examTip = if (examResult.isFailure || examResult.getOrNull().isNullOrEmpty())
                                             "；考试安排未更新，保留上次数据" else ""
                                         android.widget.Toast.makeText(ctx, tip + examTip, android.widget.Toast.LENGTH_LONG).show()
+                                        // 实验课表没刷新成功就把网页导入摆出来：学校改了签名或接口的话，WebView 是唯一后路
+                                        lab.exceptionOrNull()?.let { askWebLab = labFailReason(it) }
                                     }.onFailure { e ->
                                         val msg = when (e) {
                                             is com.hpu.timetable.data.auth.ReloginCooldownException ->
@@ -601,6 +623,35 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
                         },
                     )
                 } }
+                // 导航浮层：盖在内容之上，内容尾部预留 96dp 避免被遮挡；
+                // 新增按钮内嵌在胶囊右端，菜单在 Popup 里展开，不挤动胶囊、不压暗屏幕
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    FloatingNavBar(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        selected = tab,
+                        onSelect = { tab = it },
+                        fab = {
+                            AddFabMenu(
+                                expanded = fabExpanded,
+                                onExpandedChange = { fabExpanded = it },
+                                onAddCourse = {
+                                    fabExpanded = false
+                                    subPage = "addCourse"
+                                },
+                                onAddTodo = {
+                                    fabExpanded = false
+                                    addingTodo = true
+                                },
+                            )
+                        },
+                    )
+                }
             }
         }
         }
@@ -611,6 +662,16 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
         AskLabDialog(
             onYes = { askLab = false; runLabImport() },
             onNo = { askLab = false },
+        )
+    }
+    if (addingTodo) {
+        com.hpu.timetable.ui.todo.AddTodoDialog(
+            onDismiss = { addingTodo = false },
+            onSave = { title, due ->
+                com.hpu.timetable.data.TodoStore.add(ctx, title, due)
+                todoTick++
+                addingTodo = false
+            },
         )
     }
     askWebLab?.let { reason ->
@@ -665,6 +726,14 @@ private fun AppRoot(themeMode: String, onThemeChange: (String) -> Unit) {
             },
         )
     }
+}
+
+/** 实验课表自动导入失败的原因：重登冷却和会话过期说人话，其它照抄 */
+private fun labFailReason(e: Throwable): String = when (e) {
+    is com.hpu.timetable.data.auth.ReloginCooldownException ->
+        "刚重登过，" + e.waitSeconds + " 秒后再试"
+    is com.hpu.timetable.data.auth.SessionExpiredException -> "登录已过期，请先重登"
+    else -> e.message ?: "未知错误"
 }
 
 @Composable

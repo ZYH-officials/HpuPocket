@@ -139,8 +139,7 @@ fun FreeRoomScreen(onBack: () -> Unit) {
         }
         Text(
             "空闲教室",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
 
@@ -312,7 +311,12 @@ private fun Matrix(rooms: List<RoomDay>) {
             Column(Modifier.weight(2.3f)) {
                 // 教室名里的括号备注（如「高级型智慧教室」）挪到副标题，主标题只留房号
                 val note = if (r.name.contains("（")) r.name.substringAfter("（").removeSuffix("）") else ""
-                Text(r.name.substringBefore("（"), fontSize = 11.sp, maxLines = 1)
+                Text(
+                    r.name.substringBefore("（"),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
                 val sub = listOfNotNull(
                     r.capacity.takeIf { it.isNotBlank() && it != "0" }?.let { it + " 座" },
                     note.takeIf { it.isNotBlank() },

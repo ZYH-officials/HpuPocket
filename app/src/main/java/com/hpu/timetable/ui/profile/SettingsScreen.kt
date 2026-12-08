@@ -59,6 +59,7 @@ import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
 import com.hpu.timetable.notify.SchedulePlanner
 import com.hpu.timetable.ui.pressable
+import com.hpu.timetable.ui.theme.ThemeColorDialog
 
 /**
  * 设置页：课表/考试的导入手段和退登录都收在这里。
@@ -69,6 +70,10 @@ fun SettingsScreen(
     onBack: () -> Unit,
     themeMode: String = "system",
     onThemeChange: (String) -> Unit = {},
+    themeSeed: Int? = null,
+    onThemeSeedChange: (Int?) -> Unit = {},
+    themeStyle: String = "tonalSpot",
+    onThemeStyleChange: (String) -> Unit = {},
     onImportLab: () -> Unit,
     onImportLabWeb: () -> Unit,
     onImportJson: (String) -> Unit,
@@ -82,6 +87,7 @@ fun SettingsScreen(
     var examInput by remember { mutableStateOf("") }
     var confirmingLogout by remember { mutableStateOf(false) }
     var pickingTheme by remember { mutableStateOf(false) }
+    var pickingSeed by remember { mutableStateOf(false) }
     var showingWidget by remember { mutableStateOf(false) }
     var widgetPinFailed by remember { mutableStateOf(false) }
     var updateChecking by remember { mutableStateOf(false) }
@@ -152,8 +158,7 @@ fun SettingsScreen(
         }
         Text(
             "设置",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
 
@@ -234,6 +239,12 @@ fun SettingsScreen(
                     else -> "跟随系统"
                 },
                 onClick = { pickingTheme = true },
+            )
+            SettingRow(
+                title = "主题色",
+                desc = (if (themeSeed == null) "跟随系统壁纸取色" else "已自定义，可换色或从图片取色") +
+                    " · " + themeStyleLabel(themeStyle),
+                onClick = { pickingSeed = true },
             )
             SettingRow(
                 title = "桌面小组件",
@@ -638,6 +649,19 @@ fun SettingsScreen(
         )
     }
 
+    if (pickingSeed) {
+        ThemeColorDialog(
+            seed = themeSeed,
+            style = themeStyle,
+            onPick = {
+                onThemeSeedChange(it)
+                pickingSeed = false
+            },
+            onStyleChange = onThemeStyleChange,
+            onDismiss = { pickingSeed = false },
+        )
+    }
+
     if (showingWidget) {
         AlertDialog(
             onDismissRequest = { showingWidget = false },
@@ -967,3 +991,9 @@ private fun openAutoStartSettings(ctx: android.content.Context) {
 
 
 
+
+private fun themeStyleLabel(style: String): String = when (style) {
+    "vibrant" -> "鲜明"
+    "expressive" -> "活泼"
+    else -> "柔和"
+}

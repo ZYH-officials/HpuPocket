@@ -199,8 +199,7 @@ fun ElectricityScreen(onBack: () -> Unit) {
         ) {
             Text(
                 "宿舍电量",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
             if (loggedIn) {
