@@ -3,10 +3,6 @@ package com.hpu.timetable.ui.theme
 import android.app.Activity
 import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -15,7 +11,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
@@ -66,59 +61,7 @@ fun HpuTimetableTheme(
     }
     CompositionLocalProvider(LocalConfiguration provides overrideConfig) {
         MiuixTheme(controller = controller) {
-            MaterialBridge(darkTheme) { content() }
+            content()
         }
     }
-}
-
-/** 迁移期：尚未换成 Miuix 的页面仍用 Material3 组件，配色从 Miuix 派生保持一致 */
-@Composable
-private fun MaterialBridge(darkTheme: Boolean, content: @Composable () -> Unit) {
-    val m3 = materialSchemeFromMiuix(MiuixTheme.colorScheme, darkTheme)
-    MaterialExpressiveTheme(
-        colorScheme = m3,
-        typography = Typography,
-        content = content,
-    )
-}
-
-@Composable
-private fun materialSchemeFromMiuix(c: Colors, dark: Boolean): ColorScheme {
-    val base = if (dark) darkColorScheme() else lightColorScheme()
-    return base.copy(
-        primary = c.primary,
-        onPrimary = c.onPrimary,
-        primaryContainer = c.primaryContainer,
-        onPrimaryContainer = c.onPrimaryContainer,
-        secondary = c.secondary,
-        onSecondary = c.onSecondary,
-        secondaryContainer = c.secondaryContainer,
-        onSecondaryContainer = c.onSecondaryContainer,
-        tertiary = c.primaryVariant,
-        onTertiary = c.onPrimaryVariant,
-        tertiaryContainer = c.tertiaryContainer,
-        onTertiaryContainer = c.onTertiaryContainer,
-        background = c.background,
-        onBackground = c.onBackground,
-        surface = c.surface,
-        onSurface = c.onSurface,
-        surfaceVariant = c.surfaceVariant,
-        onSurfaceVariant = c.onSurfaceVariantSummary,
-        surfaceContainerLowest = c.background,
-        surfaceContainerLow = c.surfaceContainer,
-        surfaceContainer = c.surfaceContainer,
-        surfaceContainerHigh = c.surfaceContainerHigh,
-        surfaceContainerHighest = c.surfaceContainerHighest,
-        outline = c.outline,
-        outlineVariant = c.dividerLine,
-        error = c.error,
-        onError = c.onError,
-        errorContainer = c.errorContainer,
-        onErrorContainer = c.onErrorContainer,
-        surfaceTint = c.primary,
-        surfaceDim = c.background,
-        surfaceBright = c.surface,
-        inverseSurface = c.surfaceContainerHighest,
-        inverseOnSurface = c.onSurfaceContainerHighest,
-    )
 }

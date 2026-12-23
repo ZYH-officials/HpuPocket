@@ -1,14 +1,19 @@
 package com.hpu.timetable.ui.schedule
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +32,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,11 +43,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.CourseInstance
@@ -58,6 +68,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 private val DAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val BIG_TIMES = listOf("08:00", "10:00", "14:30", "16:30", "19:00")
@@ -65,8 +76,8 @@ private val BIG_ENDS = listOf("09:40", "11:40", "16:10", "18:10", "20:40")
 private val TIME_COL_W = 36.dp
 private val HEADER_H = 22.dp
 private const val TOTAL_WEEKS = 20
+private val SHEET_PEEK = 120.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     instances: List<CourseInstance>,
@@ -94,35 +105,12 @@ fun ScheduleScreen(
         instances.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
     }
 
-    BottomSheetScaffold(
-        sheetContent = {
-            TodayOverview(
-                items = todayItems,
-                dayLabel = DAY_LABELS[todayDay - 1],
-                weekItems = instances.filter { it.week == currentWeek },
-                todayDay = todayDay,
-            )
-        },
-        sheetPeekHeight = 120.dp,
-        sheetContainerColor = c.surfaceContainer,
-        sheetShadowElevation = 12.dp,
-        sheetDragHandle = {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(c.onSurfaceVariantSummary.copy(alpha = 0.25f)),
-                )
-            }
-        },
-    ) { innerPadding ->
+    Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .statusBarsPadding()
+                .padding(bottom = SHEET_PEEK)
                 .padding(horizontal = 6.dp),
         ) {
             WeekHeader(
@@ -248,8 +236,18 @@ fun ScheduleScreen(
                 }
             }
         }
+        ScheduleSheet(
+            peekHeight = SHEET_PEEK,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            TodayOverview(
+                items = todayItems,
+                dayLabel = DAY_LABELS[todayDay - 1],
+                weekItems = instances.filter { it.week == currentWeek },
+                todayDay = todayDay,
+            )
+        }
     }
-
 
     selected?.let { item ->
         CourseDetailDialog(
@@ -258,6 +256,77 @@ fun ScheduleScreen(
             onDismiss = { selected = null },
         )
     }
+}
+
+/** 课表底部常驻抽屉：默认露出 peek 高度，拖动或点把手滑到顶展开（Miuix 风格） */
+@Composable
+private fun ScheduleSheet(
+    peekHeight: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val progress = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableIntStateOf(0) }
+    val maxOffset = (sheetHeightPx - with(density) { peekHeight.roundToPx() }).coerceAtLeast(0)
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { sheetHeightPx = it.height }
+            .offset { IntOffset(0, ((1f - progress.value) * maxOffset).roundToInt()) }
+            .shadow(8.dp, shape)
+            .clip(shape)
+            .background(c.surfaceContainer)
+            .pointerInput(maxOffset) {
+                if (maxOffset <= 0) return@pointerInput
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val next = (progress.value - dragAmount / maxOffset).coerceIn(0f, 1f)
+                        scope.launch { progress.snapTo(next) }
+                    },
+                    onDragEnd = { scope.launch { settleSheet(progress) } },
+                    onDragCancel = { scope.launch { settleSheet(progress) } },
+                )
+            },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        scope.launch {
+                            progress.animateTo(
+                                targetValue = if (progress.value > 0.5f) 0f else 1f,
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(c.onSurfaceVariantSummary.copy(alpha = 0.25f)),
+                )
+            }
+            content()
+        }
+    }
+}
+
+private suspend fun settleSheet(progress: Animatable<Float, AnimationVector1D>) {
+    val target = if (progress.value > 0.3f) 1f else 0f
+    progress.animateTo(target, spring(dampingRatio = 0.85f, stiffness = 380f))
 }
 
 @Composable
