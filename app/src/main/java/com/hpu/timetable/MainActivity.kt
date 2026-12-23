@@ -121,7 +121,7 @@ private fun AppRoot(
     var importing by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var askLab by remember { mutableStateOf(false) }
-    var quote by remember { mutableStateOf<com.hpu.timetable.ui.profile.Quote?>(null) }
+    var quote by remember { mutableStateOf<com.hpu.timetable.ui.home.Quote?>(null) }
     var quoteTick by remember { mutableIntStateOf(0) }
     var notices by remember { mutableStateOf(NoticeRepository.loadForDisplay(ctx)) }
     var noticeReadIds by remember { mutableStateOf(Settings.noticeReadIds(ctx)) }
@@ -189,7 +189,7 @@ private fun AppRoot(
         NavRequest.page = null
     }
     LaunchedEffect(quoteTick) {
-        quote = com.hpu.timetable.ui.profile.fetchHitokoto()
+        quote = com.hpu.timetable.ui.home.fetchHitokoto()
     }
     LaunchedEffect(Unit) {
         noticeRefreshing = true
@@ -495,6 +495,8 @@ private fun AppRoot(
                         notice = notices.firstOrNull(),
                         noticeUnread = notices.any { it.id !in noticeReadIds },
                         onOpenNotice = { subPage = "notices" },
+                        quote = quote,
+                        onRefreshQuote = { quoteTick++ },
                     )
                     1 -> ScheduleScreen(
                         instances = s.courses,
@@ -504,8 +506,6 @@ private fun AppRoot(
                         name = UserStore.name(ctx),
                         account = UserStore.account(ctx),
                         courseCount = s.courses.size,
-                        quote = quote,
-                        onRefreshQuote = { quoteTick++ },
                         onSemesterChanged = {
                             // 学期起点变了：按缓存重新合并一遍，属于旧学期的实验课会被跳过
                             state = UiState.Ready(

@@ -114,5 +114,14 @@ object Settings {
         prefs(ctx).edit().putLong("auto_login_at", at).apply()
     }
 
+    // ---------- 微后勤电量摘要 ----------
+
+    /** 首页电量卡展示的最近一次余额摘要，如「3号楼302 · 照明剩余电量 23.45」 */
+    fun whqSummary(ctx: Context): String = prefs(ctx).getString("whq_summary", "").orEmpty()
+
+    fun setWhqSummary(ctx: Context, summary: String) {
+        prefs(ctx).edit().putString("whq_summary", summary).apply()
+    }
+
     const val DEFAULT_START = "2026-08-31"
 }

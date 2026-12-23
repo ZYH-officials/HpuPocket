@@ -42,9 +42,13 @@ import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.hpu.timetable.data.Settings
 import com.hpu.timetable.data.whq.WhqClient
 import com.hpu.timetable.ui.MiuixPageScaffold
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,13 +112,22 @@ fun ElectricityScreen(onBack: () -> Unit) {
     var detailRoom by remember { mutableStateOf<WhqClient.Room?>(null) }
     var tick by remember { mutableIntStateOf(0) }
 
+    fun updateRoom(key: String, change: (RoomBalance) -> RoomBalance) {
+        balances = balances + (key to change(balances[key] ?: RoomBalance()))
+    }
+
     suspend fun loadAll() {
         loadingRooms = true
         roomError = null
         balances = emptyMap()
         val found = mutableListOf<Pair<String, List<WhqClient.Room>>>()
-        for (area in listOf(WhqClient.AREA_SOUTH, WhqClient.AREA_NORTH)) {
-            client.rooms(area).onSuccess { list ->
+        val areaResults = coroutineScope {
+            listOf(WhqClient.AREA_SOUTH, WhqClient.AREA_NORTH).map { area ->
+                async { area to client.rooms(area) }
+            }.awaitAll()
+        }
+        for ((area, r) in areaResults) {
+            r.onSuccess { list ->
                 if (!list.isNullOrEmpty()) found += area to list
             }.onFailure { e ->
                 if (roomError == null) roomError = e.message ?: "房间列表读取失败"
@@ -122,29 +135,39 @@ fun ElectricityScreen(onBack: () -> Unit) {
         }
         areas = found
         loadingRooms = false
-        found.forEach { (_, rooms) ->
-            rooms.forEach { room ->
-                balances = balances + (room.key to RoomBalance(loading = true, recordsLoading = true))
-            }
+        val allRooms = found.flatMap { it.second }
+        allRooms.forEach { room ->
+            balances = balances + (room.key to RoomBalance(loading = true, recordsLoading = true))
         }
-        // 顺序查，每查完一间就刷新界面；单间失败不影响其它房间
-        for ((_, rooms) in found) {
-            for (room in rooms) {
-                val r = client.balance(room)
-                balances = balances + (room.key to r.fold(
-                    onSuccess = { raws ->
-                        RoomBalance(items = WhqClient.parseBalance(raws), recordsLoading = true)
-                    },
-                    onFailure = { e ->
-                        RoomBalance(error = e.message ?: "电量查询失败", recordsLoading = true)
-                    },
-                ))
-                val u = client.usage(room)
-                balances = balances + (room.key to (balances[room.key] ?: RoomBalance()).copy(
-                    recordsLoading = false,
-                    records = u.getOrElse { emptyList() },
-                    recordsError = u.exceptionOrNull()?.message,
-                ))
+        // 房间和用电记录并发查：上游电表系统偶尔很慢，串行等会把总时长翻几倍；每间查完立即刷新
+        var summarySaved = false
+        coroutineScope {
+            allRooms.forEach { room ->
+                launch {
+                    val r = client.balance(room)
+                    r.onSuccess { raws ->
+                        val items = WhqClient.parseBalance(raws)
+                        if (!summarySaved) {
+                            items.firstOrNull()?.let { (label, value) ->
+                                Settings.setWhqSummary(ctx, room.name + " · " + label + " " + value)
+                                summarySaved = true
+                            }
+                        }
+                        updateRoom(room.key) { it.copy(loading = false, items = items, error = null) }
+                    }.onFailure { e ->
+                        updateRoom(room.key) { it.copy(loading = false, error = e.message ?: "电量查询失败") }
+                    }
+                }
+                launch {
+                    val u = client.usage(room)
+                    updateRoom(room.key) {
+                        it.copy(
+                            recordsLoading = false,
+                            records = u.getOrElse { emptyList() },
+                            recordsError = u.exceptionOrNull()?.message,
+                        )
+                    }
+                }
             }
         }
     }
@@ -306,6 +329,7 @@ fun ElectricityScreen(onBack: () -> Unit) {
                             scope.launch {
                                 runCatching { client.logout() }
                                 client.clearSession()
+                                Settings.setWhqSummary(ctx, "")
                                 loggedIn = false
                                 areas = emptyList()
                                 balances = emptyMap()
@@ -409,12 +433,20 @@ private fun RoomCard(name: String, state: RoomBalance?, onOpenRecords: () -> Uni
             Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface)
             Spacer(Modifier.height(16.dp))
             when {
-                state == null || state.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), size = 18.dp)
-                    Spacer(Modifier.width(10.dp))
+                state == null || state.loading -> Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), size = 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "电量查询中…",
+                            fontSize = 13.sp,
+                            color = c.onSurfaceVariantSummary,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        "电量查询中…",
-                        fontSize = 13.sp,
+                        "电表系统偶尔较慢，可能要等 1 分钟左右",
+                        fontSize = 11.sp,
                         color = c.onSurfaceVariantSummary,
                     )
                 }
