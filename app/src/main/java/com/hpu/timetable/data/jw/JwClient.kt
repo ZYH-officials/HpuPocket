@@ -118,6 +118,9 @@ class JwClient(private val cookieJar: PersistCookieJar) {
             }
             ensureNotRateLimited(page)
             SessionGate.ensureLoggedIn(page)
+            if (entryUrl.contains("uia.hpu.edu.cn/cas/login") || loginUrl.contains("uia.hpu.edu.cn/cas/login")) {
+                throw com.hpu.timetable.data.auth.SessionExpiredException()
+            }
             if (page.contains("login.action") && !page.contains("TaskActivity")) {
                 throw com.hpu.timetable.data.auth.SessionExpiredException()
             }

@@ -56,7 +56,10 @@ object SessionGate {
     /** 响应是不是教务登录页 */
     fun isLoginPage(html: String): Boolean =
         html.contains("name=\"password\"") || html.contains("checkLogin(") ||
-            (html.contains("loginExt") && html.contains("账号密码登录"))
+            (html.contains("loginExt") && html.contains("账号密码登录")) ||
+            // CAS 会话过期时教务会挡回统一身份认证页：SPA 壳，密码表单由 JS 渲染，只能认隐藏域 lt/execution
+            (html.contains("统一身份认证") &&
+                (html.contains("name=\"lt\"") || html.contains("name=\"execution\"")))
 
     /** 不是登录页就放行，是就抛异常交给 run 处理 */
     fun ensureLoggedIn(html: String) {
