@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.Settings
 import com.hpu.timetable.data.TimetableRepository
+import com.hpu.timetable.data.currentAcademicStartYear
+import com.hpu.timetable.data.enrollYearOptions
+import com.hpu.timetable.data.gradeLabel
 import com.hpu.timetable.ui.MiuixAlertDialog
 import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
@@ -72,6 +75,7 @@ private val HOUR_OPTIONS = (6..22).map { String.format("%02d:00", it) }
 private val THEME_MODE_VALUES = listOf("system", "light", "dark")
 private val THEME_MODE_OPTIONS = listOf("跟随系统", "浅色", "深色")
 private val ACCENT_OPTIONS = listOf("默认", "跟随壁纸取色")
+private val QUOTE_SOURCE_LABELS = listOf("一言 · 综合", "一言 · 诗词", "一言 · 文学", "一言 · 网易云", "本地语录")
 
 /**
  * 设置页：课表/考试的导入手段和退登录都收在这里。
@@ -90,6 +94,10 @@ fun SettingsScreen(
     onPasteExam: (String) -> Unit,
     onLogout: () -> Unit,
     onOpenAbout: () -> Unit = {},
+    onTimetableSourceChange: () -> Unit = {},
+    onReplayOnboarding: () -> Unit = {},
+    onNamePrefChange: () -> Unit = {},
+    onQuoteSourceChange: () -> Unit = {},
 ) {
     var pastingLab by remember { mutableStateOf(false) }
     var labInput by remember { mutableStateOf("") }
@@ -103,6 +111,16 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    var timetableSource by remember { mutableStateOf(Settings.timetableSource(ctx)) }
+    val yearOptions = remember { enrollYearOptions() }
+    var enrollYear by remember {
+        mutableStateOf(Settings.enrollYear(ctx).takeIf { it > 0 } ?: currentAcademicStartYear())
+    }
+    var nameMode by remember { mutableStateOf(Settings.nameMode(ctx)) }
+    var customName by remember { mutableStateOf(Settings.customName(ctx)) }
+    var editingName by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf("") }
+    var quoteSource by remember { mutableStateOf(Settings.quoteSource(ctx)) }
 
     // 从相册选一张图，复制到 filesDir 当「我的」页背景
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -300,6 +318,86 @@ fun SettingsScreen(
                 )
             }
 
+            section("课表") {
+                OverlayDropdownPreference(
+                    title = "课表来源",
+                    summary = if (timetableSource == "jw") "只显示教务课表" else "教务课表 + 实验课表",
+                    items = listOf("教务 + 实验", "仅教务"),
+                    selectedIndex = if (timetableSource == "jw") 1 else 0,
+                    onSelectedIndexChange = { i ->
+                        val v = if (i == 1) "jw" else "all"
+                        timetableSource = v
+                        Settings.setTimetableSource(ctx, v)
+                        onTimetableSourceChange()
+                    },
+                )
+                OverlayDropdownPreference(
+                    title = "入学年级",
+                    summary = "只显示该年级及之后的学期",
+                    items = yearOptions.map { gradeLabel(it) },
+                    selectedIndex = yearOptions.indexOf(enrollYear).coerceAtLeast(0),
+                    onSelectedIndexChange = { i ->
+                        enrollYear = yearOptions.getOrElse(i) { enrollYear }
+                        Settings.setEnrollYear(ctx, enrollYear)
+                    },
+                )
+            }
+
+            section("称呼") {
+                OverlayDropdownPreference(
+                    title = "显示方式",
+                    summary = when (nameMode) {
+                        "account" -> "显示学号"
+                        "custom" -> "自定义昵称"
+                        else -> "自动获取姓名"
+                    },
+                    items = listOf("自动获取", "使用学号", "自定义"),
+                    selectedIndex = when (nameMode) {
+                        "account" -> 1
+                        "custom" -> 2
+                        else -> 0
+                    },
+                    onSelectedIndexChange = { i ->
+                        nameMode = when (i) {
+                            1 -> "account"
+                            2 -> "custom"
+                            else -> "auto"
+                        }
+                        Settings.setNameMode(ctx, nameMode)
+                        onNamePrefChange()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = nameMode == "custom",
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+                ) {
+                    ArrowPreference(
+                        title = "昵称",
+                        summary = customName.ifBlank { "未设置" },
+                        onClick = {
+                            nameInput = customName
+                            editingName = true
+                        },
+                    )
+                }
+            }
+
+            section("一言") {
+                val quoteIndex = Settings.QUOTE_SOURCE_VALUES.indexOf(quoteSource).coerceAtLeast(0)
+                OverlayDropdownPreference(
+                    title = "来源",
+                    summary = QUOTE_SOURCE_LABELS.getOrElse(quoteIndex) { QUOTE_SOURCE_LABELS.first() },
+                    items = QUOTE_SOURCE_LABELS,
+                    selectedIndex = quoteIndex,
+                    onSelectedIndexChange = { i ->
+                        quoteSource = Settings.QUOTE_SOURCE_VALUES.getOrElse(i) { "hitokoto" }
+                        Settings.setQuoteSource(ctx, quoteSource)
+                        onQuoteSourceChange()
+                    },
+                )
+            }
+
             section("实验课表") {
                 val labState = TimetableRepository.labSemesterState(ctx)
                 val labSavedAt = TimetableRepository.labSavedSemester(ctx)
@@ -348,6 +446,14 @@ fun SettingsScreen(
             // 开发者选项只在 dev 分支开放（BuildConfig.DEV_OPTIONS）
             if (com.hpu.timetable.BuildConfig.DEV_OPTIONS) {
                 section("开发者选项") {
+                    ArrowPreference(
+                        title = "重看使用导引",
+                        summary = "再走一遍首次启动的导引页",
+                        onClick = {
+                            Settings.setOnboardingSeen(ctx, false)
+                            onReplayOnboarding()
+                        },
+                    )
                     ArrowPreference(
                         title = "测试周概览通知",
                         onClick = {
@@ -445,6 +551,30 @@ fun SettingsScreen(
                     onClick = { confirmingLogout = true },
                 )
             }
+        }
+    }
+
+    if (editingName) {
+        MiuixAlertDialog(
+            show = true,
+            title = "更改昵称",
+            confirmText = "保存",
+            onConfirm = {
+                val trimmed = nameInput.trim().take(12)
+                customName = trimmed
+                Settings.setCustomName(ctx, trimmed)
+                editingName = false
+                onNamePrefChange()
+            },
+            onDismissRequest = { editingName = false },
+        ) {
+            TextField(
+                value = nameInput,
+                onValueChange = { nameInput = it.take(12) },
+                label = "昵称",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 

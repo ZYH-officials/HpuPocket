@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,12 +60,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.CourseInstance
+import com.hpu.timetable.data.SemesterInfo
+import com.hpu.timetable.data.Settings
 import com.hpu.timetable.data.TimetableRepository
+import com.hpu.timetable.data.filterSemestersForEnrollYear
+import com.hpu.timetable.data.auth.PersistCookieJar
+import com.hpu.timetable.data.auth.SessionExpiredException
+import com.hpu.timetable.data.auth.SessionGate
+import com.hpu.timetable.data.jw.JwClient
 import com.hpu.timetable.ui.MiuixAlertDialog
 import com.materialkolor.blend.Blend
 import com.materialkolor.hct.Hct
 import com.materialkolor.utils.ColorUtils
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentColors
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
@@ -82,6 +95,7 @@ private val SHEET_PEEK = 120.dp
 fun ScheduleScreen(
     instances: List<CourseInstance>,
 ) {
+    val ctx = LocalContext.current
     var today by remember { mutableStateOf(LocalDate.now()) }
     // 整点分钟对齐刷新：页面挂着跨天时，日期/周次也要跟着走
     LaunchedEffect(Unit) {
@@ -105,6 +119,84 @@ fun ScheduleScreen(
         instances.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
     }
 
+    // 学期切换：只影响课表页；非当前学期按需拉取并缓存教务课表，不合并实验课
+    var semesters by remember { mutableStateOf<List<SemesterInfo>>(emptyList()) }
+    var semestersLoading by remember { mutableStateOf(false) }
+    var semestersError by remember { mutableStateOf<String?>(null) }
+    var showSemesterPicker by remember { mutableStateOf(false) }
+    var selectedSemester by remember { mutableStateOf<SemesterInfo?>(null) }
+    var altCourses by remember { mutableStateOf<List<CourseInstance>>(emptyList()) }
+    var altLoading by remember { mutableStateOf(false) }
+    val currentSemester = semesters.firstOrNull { it.isCurrent }
+    val viewingOther = selectedSemester != null &&
+        (currentSemester == null || selectedSemester?.id != currentSemester.id)
+    val displayCourses = if (viewingOther) altCourses else instances
+
+    suspend fun loadSemesters() {
+        if (semestersLoading) return
+        semestersLoading = true
+        semestersError = null
+        SessionGate.run(ctx, allowLogin = false, notifyGlobal = false) {
+            JwClient(PersistCookieJar(ctx)).fetchSemesters().getOrThrow()
+        }.onSuccess { list ->
+            semesters = filterSemestersForEnrollYear(list, Settings.enrollYear(ctx))
+        }.onFailure { e ->
+            semestersError = when (e) {
+                is SessionExpiredException -> "登录已过期，请先到「我的」更新课表"
+                else -> "学期列表读取失败：" + (e.message ?: "未知错误")
+            }
+        }
+        semestersLoading = false
+    }
+
+    fun selectSemester(sem: SemesterInfo) {
+        showSemesterPicker = false
+        selected = null
+        val cur = semesters.firstOrNull { it.isCurrent }
+        if (cur == null || sem.id == cur.id) {
+            selectedSemester = null
+            altCourses = emptyList()
+            altLoading = false
+            scope.launch { pagerState.scrollToPage((currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1)) }
+            return
+        }
+        selectedSemester = sem
+        val cached = TimetableRepository.loadSemesterCourses(ctx, sem.id)
+        if (cached != null) {
+            altCourses = cached
+            altLoading = false
+            scope.launch { pagerState.scrollToPage(0) }
+            return
+        }
+        altCourses = emptyList()
+        altLoading = true
+        scope.launch {
+            SessionGate.run(ctx, allowLogin = false, notifyGlobal = false) {
+                JwClient(PersistCookieJar(ctx)).fetchCourses(sem.id).getOrThrow()
+            }.onSuccess { list ->
+                if (selectedSemester?.id != sem.id) return@onSuccess
+                TimetableRepository.saveSemesterCourses(ctx, sem.id, list)
+                altCourses = list
+                altLoading = false
+                pagerState.scrollToPage(0)
+            }.onFailure { e ->
+                if (selectedSemester?.id != sem.id) return@onFailure
+                altLoading = false
+                selectedSemester = null
+                val msg = when (e) {
+                    is SessionExpiredException -> "登录已过期，请先到「我的」更新课表"
+                    else -> "拉取该学期课表失败：" + (e.message ?: "未知错误")
+                }
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // 首次进页面静默拉一次学期列表，用于显示当前学期名称
+    LaunchedEffect(Unit) {
+        if (semesters.isEmpty()) loadSemesters()
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -113,10 +205,44 @@ fun ScheduleScreen(
                 .padding(bottom = SHEET_PEEK)
                 .padding(horizontal = 6.dp),
         ) {
+            // 学期切换入口
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val label = if (viewingOther) {
+                    selectedSemester?.label.orEmpty()
+                } else {
+                    currentSemester?.label ?: "当前学期"
+                }
+                Text(
+                    label + " ▾",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            showSemesterPicker = true
+                            if (semesters.isEmpty() && !semestersLoading) {
+                                scope.launch { loadSemesters() }
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+                if (viewingOther) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("仅教务", fontSize = 11.sp, color = c.onSurfaceVariantSummary)
+                }
+            }
+
             WeekHeader(
                 week = week,
-                isCurrent = week == currentWeek,
-                dateRange = dateRangeOf(week),
+                isCurrent = !viewingOther && week == currentWeek,
+                dateRange = if (viewingOther) null else dateRangeOf(week),
                 onPrev = { scope.launch { pagerState.animateScrollToPage((week - 2).coerceAtLeast(0)) } },
                 onNext = { scope.launch { pagerState.animateScrollToPage(week.coerceAtMost(TOTAL_WEEKS - 1)) } },
             )
@@ -125,7 +251,7 @@ fun ScheduleScreen(
                 Spacer(Modifier.width(TIME_COL_W))
                 for (d in 1..7) {
                     Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val isToday = week == currentWeek && d == todayDay
+                        val isToday = !viewingOther && week == currentWeek && d == todayDay
                         Text(
                             DAY_LABELS[d - 1],
                             fontSize = 11.sp,
@@ -137,101 +263,107 @@ fun ScheduleScreen(
             }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    beyondViewportPageCount = 1,
-                ) { page ->
-                    val pageWeek = page + 1
-                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val rowH = maxHeight / 5f
-                        val colW = (maxWidth - TIME_COL_W) / 7f
+                if (altLoading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(32.dp), size = 32.dp)
+                    }
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 1,
+                    ) { page ->
+                        val pageWeek = page + 1
+                        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val rowH = maxHeight / 5f
+                            val colW = (maxWidth - TIME_COL_W) / 7f
 
-                        // 今日列底色
-                        if (pageWeek == currentWeek) {
-                            Box(
-                                Modifier
-                                    .offset(x = TIME_COL_W + colW * (todayDay - 1).toFloat())
-                                    .width(colW)
-                                    .fillMaxHeight()
-                                    .background(c.primary.copy(alpha = 0.06f)),
-                            )
-                        }
-
-                        // 行分割线
-                        for (b in 1 until 5) {
-                            Box(
-                                Modifier
-                                    .offset(y = rowH * b.toFloat())
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(c.dividerLine.copy(alpha = 0.35f)),
-                            )
-                        }
-
-                        // 时间标签
-                        for (b in 1..5) {
-                            Box(
-                                Modifier
-                                    .width(TIME_COL_W)
-                                    .offset(y = rowH * (b - 1).toFloat() + 3.dp),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                Text(
-                                    BIG_TIMES[b - 1],
-                                    fontSize = 10.sp,
-                                    lineHeight = 11.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Clip,
-                                    color = c.onBackgroundVariant.copy(alpha = 0.6f),
+                            // 今日列底色
+                            if (!viewingOther && pageWeek == currentWeek) {
+                                Box(
+                                    Modifier
+                                        .offset(x = TIME_COL_W + colW * (todayDay - 1).toFloat())
+                                        .width(colW)
+                                        .fillMaxHeight()
+                                        .background(c.primary.copy(alpha = 0.06f)),
                                 )
                             }
-                        }
 
-                        // 课程块：普通课占满大节整行；跨大节的课上下各错开半行
-                        instances.filter { it.week == pageWeek }.forEach { item ->
-                            val col = (item.day - 1).coerceIn(0, 6)
-                            val cross = item.span > 1
-                            val top = if (cross) {
-                                rowH * (item.big - 1).toFloat() + rowH * 0.5f
-                            } else {
-                                rowH * (item.big - 1).toFloat()
+                            // 行分割线
+                            for (b in 1 until 5) {
+                                Box(
+                                    Modifier
+                                        .offset(y = rowH * b.toFloat())
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(c.dividerLine.copy(alpha = 0.35f)),
+                                )
                             }
-                            val height = if (cross) {
-                                rowH * (item.span.toFloat() - 0.5f)
-                            } else {
-                                rowH
+
+                            // 时间标签
+                            for (b in 1..5) {
+                                Box(
+                                    Modifier
+                                        .width(TIME_COL_W)
+                                        .offset(y = rowH * (b - 1).toFloat() + 3.dp),
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                    Text(
+                                        BIG_TIMES[b - 1],
+                                        fontSize = 10.sp,
+                                        lineHeight = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        color = c.onBackgroundVariant.copy(alpha = 0.6f),
+                                    )
+                                }
                             }
-                            Box(
-                                Modifier
-                                    .offset(x = TIME_COL_W + colW * col.toFloat(), y = top)
-                                    .width(colW)
-                                    .height(height)
-                                    .padding(horizontal = 0.5.dp, vertical = 1.dp),
-                            ) {
-                                CourseCard(item, Modifier.fillMaxSize()) { selected = item }
+
+                            // 课程块：普通课占满大节整行；跨大节的课上下各错开半行
+                            displayCourses.filter { it.week == pageWeek }.forEach { item ->
+                                val col = (item.day - 1).coerceIn(0, 6)
+                                val cross = item.span > 1
+                                val top = if (cross) {
+                                    rowH * (item.big - 1).toFloat() + rowH * 0.5f
+                                } else {
+                                    rowH * (item.big - 1).toFloat()
+                                }
+                                val height = if (cross) {
+                                    rowH * (item.span.toFloat() - 0.5f)
+                                } else {
+                                    rowH
+                                }
+                                Box(
+                                    Modifier
+                                        .offset(x = TIME_COL_W + colW * col.toFloat(), y = top)
+                                        .width(colW)
+                                        .height(height)
+                                        .padding(horizontal = 0.5.dp, vertical = 1.dp),
+                                ) {
+                                    CourseCard(item, Modifier.fillMaxSize()) { selected = item }
+                                }
                             }
                         }
                     }
-                }
-                // 只有当前日期落在学期内时才提供「回到本周」
-                if (currentWeek in 1..TOTAL_WEEKS && week != currentWeek) {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 14.dp, bottom = 14.dp)
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(c.primary)
-                            .clickable {
-                                scope.launch {
-                                    pagerState.animateScrollToPage((currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1))
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("今", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
+                    // 只有当前学期且当前日期落在学期内时才提供「回到本周」
+                    if (!viewingOther && currentWeek in 1..TOTAL_WEEKS && week != currentWeek) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 14.dp)
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(c.primary)
+                                .clickable {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage((currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1))
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("今", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
+                        }
                     }
                 }
             }
@@ -243,8 +375,16 @@ fun ScheduleScreen(
             TodayOverview(
                 items = todayItems,
                 dayLabel = DAY_LABELS[todayDay - 1],
-                weekItems = instances.filter { it.week == currentWeek },
+                weekItems = if (viewingOther) {
+                    displayCourses.filter { it.week == week }
+                } else {
+                    instances.filter { it.week == currentWeek }
+                },
                 todayDay = todayDay,
+                viewingOther = viewingOther,
+                semesterLabel = selectedSemester?.label.orEmpty(),
+                totalSemesterCount = displayCourses.size,
+                selectedWeek = week,
             )
         }
     }
@@ -252,9 +392,74 @@ fun ScheduleScreen(
     selected?.let { item ->
         CourseDetailDialog(
             item = item,
-            all = instances,
+            all = displayCourses,
             onDismiss = { selected = null },
         )
+    }
+
+    if (showSemesterPicker) {
+        MiuixAlertDialog(
+            show = true,
+            title = "选择学期",
+            summary = if (viewingOther) "非当前学期仅显示教务课表" else null,
+            confirmText = "关闭",
+            onConfirm = { showSemesterPicker = false },
+            onDismissRequest = { showSemesterPicker = false },
+            dismissText = null,
+        ) {
+            val errorText = semestersError
+            when {
+                semestersLoading -> Row(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), size = 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("学期列表读取中…", fontSize = 13.sp, color = c.onSurfaceVariantSummary)
+                }
+                errorText != null -> Column {
+                    Text(errorText, fontSize = 13.sp, color = c.error)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "重试",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.primary,
+                        modifier = Modifier
+                            .clickable { scope.launch { loadSemesters() } }
+                            .padding(vertical = 4.dp),
+                    )
+                }
+                else -> Column(
+                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                ) {
+                    val ordered = semesters.firstOrNull { it.isCurrent }?.let { cur ->
+                        listOf(cur) + semesters.reversed().filter { it.id != cur.id }
+                    } ?: semesters.reversed()
+                    ordered.forEach { sem ->
+                        val isSelected = if (viewingOther) {
+                            sem.id == selectedSemester?.id
+                        } else {
+                            sem.isCurrent
+                        }
+                        BasicComponent(
+                            title = sem.label,
+                            summary = when {
+                                sem.isCurrent -> "当前学期"
+                                isSelected -> "正在查看"
+                                else -> null
+                            },
+                            titleColor = BasicComponentColors(
+                                color = if (isSelected) c.primary else c.onSurface,
+                                disabledColor = c.onSurface,
+                            ),
+                            onClick = { selectSemester(sem) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -402,8 +607,89 @@ private fun TodayOverview(
     dayLabel: String,
     weekItems: List<CourseInstance>,
     todayDay: Int,
+    viewingOther: Boolean = false,
+    semesterLabel: String = "",
+    totalSemesterCount: Int = 0,
+    selectedWeek: Int = 0,
 ) {
     val c = MiuixTheme.colorScheme
+    if (viewingOther) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    semesterLabel.ifBlank { "非当前学期" },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "共 " + totalSemesterCount + " 节",
+                    fontSize = 12.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "非当前学期仅显示教务课表",
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(16.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(c.dividerLine.copy(alpha = 0.3f)),
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "第 " + selectedWeek + " 周",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "本周共 " + weekItems.size + " 节",
+                fontSize = 11.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (d in 1..7) {
+                    val count = weekItems.count { it.day == d }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(c.surfaceContainerHigh)
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(DAY_LABELS[d - 1], fontSize = 10.sp, color = c.onSurfaceVariantSummary)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (count == 0) "·" else count.toString(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     // 每分钟对齐刷新：距下节课倒计时、已上节数、进行中状态都跟真实时间走，
     // 不再依赖切页触发重组（之前 remember 一次就冻住了）
     var now by remember { mutableStateOf(LocalTime.now()) }
@@ -559,7 +845,7 @@ private fun TodayOverview(
 private fun WeekHeader(
     week: Int,
     isCurrent: Boolean,
-    dateRange: String,
+    dateRange: String?,
     onPrev: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -596,7 +882,9 @@ private fun WeekHeader(
                     color = c.onBackground,
                 )
             }
-            Text(dateRange, fontSize = 10.sp, color = c.onBackgroundVariant, lineHeight = 12.sp)
+            if (!dateRange.isNullOrBlank()) {
+                Text(dateRange, fontSize = 10.sp, color = c.onBackgroundVariant, lineHeight = 12.sp)
+            }
         }
         Box(
             Modifier

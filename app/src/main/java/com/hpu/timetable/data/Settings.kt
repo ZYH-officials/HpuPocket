@@ -114,6 +114,66 @@ object Settings {
         prefs(ctx).edit().putLong("auto_login_at", at).apply()
     }
 
+    // ---------- 首次启动引导 ----------
+
+    fun onboardingSeen(ctx: Context): Boolean = prefs(ctx).getBoolean("onboarding_seen", false)
+
+    fun setOnboardingSeen(ctx: Context, seen: Boolean) {
+        prefs(ctx).edit().putBoolean("onboarding_seen", seen).apply()
+    }
+
+    // ---------- 入学年级 ----------
+
+    /** 入学年份，如 2026；0 表示未设置（不筛选学期） */
+    fun enrollYear(ctx: Context): Int = prefs(ctx).getInt("enroll_year", 0)
+
+    fun setEnrollYear(ctx: Context, year: Int) {
+        prefs(ctx).edit().putInt("enroll_year", year).apply()
+    }
+
+    // ---------- 称呼 ----------
+
+    /** auto = 登录后自动获取真实姓名；account = 使用学号；custom = 自定义昵称 */
+    fun nameMode(ctx: Context): String {
+        val raw = prefs(ctx).getString("name_mode", "auto")
+        return if (raw == "account" || raw == "custom") raw else "auto"
+    }
+
+    fun setNameMode(ctx: Context, mode: String) {
+        prefs(ctx).edit().putString("name_mode", if (mode == "account" || mode == "custom") mode else "auto").apply()
+    }
+
+    fun customName(ctx: Context): String = prefs(ctx).getString("custom_name", "").orEmpty()
+
+    fun setCustomName(ctx: Context, name: String) {
+        prefs(ctx).edit().putString("custom_name", name.trim()).apply()
+    }
+
+    // ---------- 一言来源 ----------
+
+    /** hitokoto=综合；hitokoto:i/d/j=诗词/文学/网易云；local=本地语录 */
+    fun quoteSource(ctx: Context): String {
+        val raw = prefs(ctx).getString("quote_source", "hitokoto")
+        return if (raw != null && raw in QUOTE_SOURCE_VALUES) raw else "hitokoto"
+    }
+
+    fun setQuoteSource(ctx: Context, source: String) {
+        val v = if (source in QUOTE_SOURCE_VALUES) source else "hitokoto"
+        prefs(ctx).edit().putString("quote_source", v).apply()
+    }
+
+    val QUOTE_SOURCE_VALUES = listOf("hitokoto", "hitokoto:i", "hitokoto:d", "hitokoto:j", "local")
+
+    // ---------- 课表来源 ----------
+
+    /** "all" = 教务 + 实验；"jw" = 只显示教务课表 */
+    fun timetableSource(ctx: Context): String =
+        if (prefs(ctx).getString("timetable_source", "all") == "jw") "jw" else "all"
+
+    fun setTimetableSource(ctx: Context, source: String) {
+        prefs(ctx).edit().putString("timetable_source", if (source == "jw") "jw" else "all").apply()
+    }
+
     // ---------- 微后勤电量摘要 ----------
 
     /** 首页电量卡展示的最近一次余额摘要，如「3号楼302 · 照明剩余电量 23.45」 */
@@ -124,4 +184,27 @@ object Settings {
     }
 
     const val DEFAULT_START = "2026-08-31"
+}
+
+/** 当前学年开始年份：8 月及以后算新学年 */
+fun currentAcademicStartYear(today: LocalDate = LocalDate.now()): Int =
+    if (today.monthValue >= 8) today.year else today.year - 1
+
+/** 可选入学年份：当前学年往前 5 届，新的在前 */
+fun enrollYearOptions(today: LocalDate = LocalDate.now()): List<Int> {
+    val start = currentAcademicStartYear(today)
+    return (start downTo start - 4).toList()
+}
+
+/** 「2026 级 · 大一」；超过大四只显示「2022 级」 */
+fun gradeLabel(year: Int, today: LocalDate = LocalDate.now()): String {
+    val diff = currentAcademicStartYear(today) - year
+    val name = when (diff) {
+        0 -> "大一"
+        1 -> "大二"
+        2 -> "大三"
+        3 -> "大四"
+        else -> ""
+    }
+    return if (name.isBlank()) "$year 级" else "$year 级 · $name"
 }
