@@ -158,8 +158,7 @@ fun HomeScreen(
         currentCourse != null -> NowCardData(
             tag = "正在上课",
             title = currentCourse.course,
-            detail = listOf(currentCourse.room.ifBlank { "地点待定" }, courseTimeText(currentCourse))
-                .joinToString(" · "),
+            detail = courseTimeText(currentCourse),
             foot = nextCourse?.let {
                 "下节 " + it.course + " " + BIG_TIME[(it.big - 1).coerceIn(0, 4)]
             } ?: "今天没有下节课了",
@@ -689,11 +688,16 @@ private val HITOKOTO_CLIENT: OkHttpClient by lazy {
         .build()
 }
 
-suspend fun fetchHitokoto(): Quote = withContext(Dispatchers.IO) {
+/** 按来源取一条一言：hitokoto / hitokoto:i(诗词) / hitokoto:d(文学) / hitokoto:j(网易云) / local */
+suspend fun fetchQuote(source: String = "hitokoto"): Quote = withContext(Dispatchers.IO) {
+    if (source == "local") return@withContext LOCAL_QUOTES.random()
+    val category = source.substringAfter(":", "").takeIf { it.isNotBlank() }
     runCatching {
         val client = HITOKOTO_CLIENT
+        val url = "https://v1.hitokoto.cn/?max_length=30" +
+            if (category != null) "&c=" + category else ""
         val req = Request.Builder()
-            .url("https://v1.hitokoto.cn/?max_length=30")
+            .url(url)
             .header("Accept", "application/json")
             .build()
         client.newCall(req).execute().use { resp ->

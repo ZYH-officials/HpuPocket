@@ -197,11 +197,19 @@ class CasClient(val cookieJar: PersistCookieJar) {
     suspend fun fetchUserInfo(): Pair<String, String>? = withContext(Dispatchers.IO) {
         catching {
             val req = Request.Builder().url("https://zhlg.hpu.edu.cn/").header("User-Agent", UA).build()
-            val html = followClient.newCall(req).execute().use { it.body?.string().orEmpty() }
+            val resp = followClient.newCall(req).execute()
+            val html = resp.body?.string().orEmpty()
+            val finalHost = resp.request.url.host
+            resp.close()
             val account = Regex(""""account":"(\d+)"""").find(html)?.groupValues?.get(1).orEmpty()
             val rawName = Regex(""""name":"([^"]*)"""").find(html)?.groupValues?.get(1).orEmpty()
             val name = unescapeUnicode(rawName)
             com.hpu.timetable.AppLog.d("HPU_CAS", "userInfo len=" + html.length + " acc=" + account + " name=" + name)
+            com.hpu.timetable.AppLog.event(
+                "HPU_CAS",
+                "userInfo host=" + finalHost + " len=" + html.length +
+                    " hasAcc=" + account.isNotBlank() + " hasName=" + name.isNotBlank(),
+            )
             if (account.isBlank() && name.isBlank()) null else account to name
         }.getOrNull()
     }

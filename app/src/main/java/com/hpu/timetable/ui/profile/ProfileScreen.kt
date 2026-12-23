@@ -174,6 +174,7 @@ fun ProfileScreen(
     name: String,
     account: String,
     courseCount: Int,
+    timetableSource: String,
     onSemesterChanged: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -263,13 +264,20 @@ fun ProfileScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            if (account.isBlank()) "学号未获取" else account,
-                            fontSize = 12.sp,
-                            color = Color(0xE6FFFFFF),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val sub = when {
+                            account.isBlank() -> "学号未获取"
+                            account == name -> ""
+                            else -> account
+                        }
+                        if (sub.isNotBlank()) {
+                            Text(
+                                sub,
+                                fontSize = 12.sp,
+                                color = Color(0xE6FFFFFF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -287,7 +295,7 @@ fun ProfileScreen(
                         editingStart = true
                     },
                 )
-                InfoRow("课表来源", "教务 + 实验平台")
+                InfoRow("课表来源", if (timetableSource == "jw") "仅教务" else "教务 + 实验平台")
             }
         }
 

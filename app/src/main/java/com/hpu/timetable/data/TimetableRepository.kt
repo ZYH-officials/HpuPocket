@@ -140,10 +140,18 @@ object TimetableRepository {
 
     /** 切换账号：旧账号的课表、考试、实验课都不再展示 */
     fun clearForAccountSwitch(context: Context) {
-        cacheFile(context).delete()
+        clearCourseCaches(context)
         examFile(context).delete()
         labFile(context).delete()
         labMetaFile(context).delete()
+    }
+
+    /** 清掉教务课表缓存：当前学期 courses.json + 其它学期 courses_<id>.json */
+    fun clearCourseCaches(context: Context) {
+        cacheFile(context).delete()
+        context.filesDir.listFiles { f ->
+            f.isFile && f.name.startsWith("courses_") && f.name.endsWith(".json")
+        }?.forEach { it.delete() }
     }
 
     /** 教务 + 实验平台合并，并补实验课地点 */
@@ -152,6 +160,7 @@ object TimetableRepository {
         mergeWithLab(context, base)
 
     private fun mergeWithLab(context: Context, base: List<CourseInstance>): List<CourseInstance> {
+        if (Settings.timetableSource(context) == "jw") return base
         if (labSemesterState(context) == LabSemester.STALE) {
             com.hpu.timetable.AppLog.d(
                 "HPU_LAB",
@@ -179,27 +188,23 @@ object TimetableRepository {
         )
     }
 
-    fun loadCached(context: Context): List<CourseInstance>? {
-        val f = cacheFile(context)
-        if (!f.exists()) return null
-        return runCatching {
-            val arr = JSONArray(f.readText())
-            val list = ArrayList<CourseInstance>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                list += CourseInstance(
-                    week = o.optInt("week"), day = o.optInt("day"), big = o.optInt("big"),
-                    course = o.optString("course"), teacher = o.optString("teacher"),
-                    room = o.optString("room"), exp = o.optString("exp"),
-                    span = o.optInt("span", 1),
-                    slotFrom = o.optInt("slotFrom", 0), slotTo = o.optInt("slotTo", 0),
-                )
-            }
-            list.ifEmpty { null }
-        }.getOrNull()
-    }
+    private fun parseCourseArray(text: String): List<CourseInstance>? = runCatching {
+        val arr = JSONArray(text)
+        val list = ArrayList<CourseInstance>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            list += CourseInstance(
+                week = o.optInt("week"), day = o.optInt("day"), big = o.optInt("big"),
+                course = o.optString("course"), teacher = o.optString("teacher"),
+                room = o.optString("room"), exp = o.optString("exp"),
+                span = o.optInt("span", 1),
+                slotFrom = o.optInt("slotFrom", 0), slotTo = o.optInt("slotTo", 0),
+            )
+        }
+        list.ifEmpty { null }
+    }.getOrNull()
 
-    fun save(context: Context, list: List<CourseInstance>) {
+    private fun serializeCourses(list: List<CourseInstance>): String {
         val arr = JSONArray()
         list.forEach { c ->
             arr.put(JSONObject().apply {
@@ -209,7 +214,32 @@ object TimetableRepository {
                 put("slotFrom", c.slotFrom); put("slotTo", c.slotTo)
             })
         }
-        cacheFile(context).writeText(arr.toString())
+        return arr.toString()
+    }
+
+    fun loadCached(context: Context): List<CourseInstance>? {
+        val f = cacheFile(context)
+        if (!f.exists()) return null
+        return runCatching { parseCourseArray(f.readText()) }.getOrNull()
+    }
+
+    fun save(context: Context, list: List<CourseInstance>) {
+        cacheFile(context).writeText(serializeCourses(list))
+    }
+
+    // ---------- 其它学期的教务课表缓存（只在课表页切换学期时用） ----------
+
+    private fun semesterCacheFile(context: Context, semesterId: String) =
+        File(context.filesDir, "courses_" + semesterId + ".json")
+
+    fun loadSemesterCourses(context: Context, semesterId: String): List<CourseInstance>? {
+        val f = semesterCacheFile(context, semesterId)
+        if (!f.exists()) return null
+        return runCatching { parseCourseArray(f.readText()) }.getOrNull()
+    }
+
+    fun saveSemesterCourses(context: Context, semesterId: String, list: List<CourseInstance>) {
+        runCatching { semesterCacheFile(context, semesterId).writeText(serializeCourses(list)) }
     }
 
 }

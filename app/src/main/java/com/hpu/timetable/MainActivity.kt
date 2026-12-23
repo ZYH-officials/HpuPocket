@@ -120,7 +120,6 @@ private fun AppRoot(
     var tab by remember { mutableIntStateOf(0) }
     var importing by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
-    var askLab by remember { mutableStateOf(false) }
     var quote by remember { mutableStateOf<com.hpu.timetable.ui.home.Quote?>(null) }
     var quoteTick by remember { mutableIntStateOf(0) }
     var notices by remember { mutableStateOf(NoticeRepository.loadForDisplay(ctx)) }
@@ -131,6 +130,17 @@ private fun AppRoot(
     var subPage by remember { mutableStateOf<String?>(null) }
     var askExactAlarm by remember { mutableStateOf(false) }
     var sessionExpired by remember { mutableStateOf(false) }
+    var showGuide by remember { mutableStateOf(!Settings.onboardingSeen(ctx)) }
+    var timetableSource by remember { mutableStateOf(Settings.timetableSource(ctx)) }
+    var userName by remember { mutableStateOf(UserStore.name(ctx)) }
+    var nameMode by remember { mutableStateOf(Settings.nameMode(ctx)) }
+    var customName by remember { mutableStateOf(Settings.customName(ctx)) }
+    var quoteSource by remember { mutableStateOf(Settings.quoteSource(ctx)) }
+    val displayName = when (nameMode) {
+        "account" -> UserStore.account(ctx)
+        "custom" -> customName.ifBlank { userName }
+        else -> userName
+    }
 
     // 启动时不再探活、不再自动登录：只用缓存秒开。
     // 会话是否过期由用户点「更新课表 / 刷新」时才发现，那时才尝试自动重登。
@@ -164,6 +174,22 @@ private fun AppRoot(
         }
     }
 
+    // 姓名没拿到（首次登录超时或清过数据）时后台补取一次，拿到后界面自动更新
+    LaunchedEffect(state) {
+        if (state !is UiState.Ready) return@LaunchedEffect
+        val acc = UserStore.account(ctx)
+        if (acc.isBlank() || (userName.isNotBlank() && userName != acc)) return@LaunchedEffect
+        val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.hpu.timetable.data.auth.CasClient(PersistCookieJar(ctx)).fetchUserInfo()
+            }.getOrNull()
+        }
+        if (info != null && info.second.isNotBlank() && (info.first.isBlank() || info.first == acc)) {
+            UserStore.setName(ctx, info.second)
+            userName = info.second
+        }
+    }
+
     // 每次回到前台都补排一次：小米等机型清后台可能把闹钟清掉，
     // 只要用户打开 App 就立刻恢复，不用等下次开机
     DisposableEffect(ctx) {
@@ -188,8 +214,8 @@ private fun AppRoot(
         }
         NavRequest.page = null
     }
-    LaunchedEffect(quoteTick) {
-        quote = com.hpu.timetable.ui.home.fetchHitokoto()
+    LaunchedEffect(quoteTick, quoteSource) {
+        quote = com.hpu.timetable.ui.home.fetchQuote(quoteSource)
     }
     LaunchedEffect(Unit) {
         noticeRefreshing = true
@@ -251,6 +277,17 @@ private fun AppRoot(
         }
     }
 
+    /** 课表来源变了：按当前缓存重新合并，并更新提醒和小组件 */
+    fun applyTimetableSource() {
+        timetableSource = Settings.timetableSource(ctx)
+        val current = state as? UiState.Ready ?: return
+        state = UiState.Ready(
+            TimetableRepository.mergeLab(ctx, TimetableRepository.loadCached(ctx) ?: current.courses)
+        )
+        runCatching { NotifyScheduler.rescheduleAll(ctx) }
+        runCatching { com.hpu.timetable.widget.ScheduleWidget.updateAll(ctx) }
+    }
+
     LaunchedEffect(Unit) {
         TimetableRepository.init(ctx)
         if (UserStore.isLoggedIn(ctx)) {
@@ -275,6 +312,7 @@ private fun AppRoot(
             sessionExpired = false
             com.hpu.timetable.data.auth.SessionGate.expired = false
             Settings.setLastAutoLogin(ctx, 0L)
+            userName = UserStore.name(ctx)
             if (list != null) TimetableRepository.save(ctx, list)
             val cached = TimetableRepository.loadCached(ctx)
             val base = list ?: cached.orEmpty()
@@ -290,8 +328,12 @@ private fun AppRoot(
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
-            // 只有课表同步成功才主动问实验课；故障时先不叠加入口
-            if (syncError == null && TimetableRepository.loadLabRaw(ctx) == null) askLab = true
+            // 首次获取课表：来源是「教务 + 实验」且还没导入过实验课时自动补导，不再弹窗询问
+            if (syncError == null && TimetableRepository.loadLabRaw(ctx) == null &&
+                Settings.timetableSource(ctx) == "all"
+            ) {
+                runLabImport()
+            }
         }
 
         // 子页面用直切（之前用 AnimatedContent 包住会导致新页面已创建但屏幕不更新）
@@ -337,6 +379,13 @@ private fun AppRoot(
             com.hpu.timetable.ui.profile.SettingsScreen(
                 onBack = { subPage = null },
                 onOpenAbout = { subPage = "about" },
+                onTimetableSourceChange = { applyTimetableSource() },
+                onReplayOnboarding = { subPage = null; showGuide = true },
+                onNamePrefChange = {
+                    nameMode = Settings.nameMode(ctx)
+                    customName = Settings.customName(ctx)
+                },
+                onQuoteSourceChange = { quoteSource = Settings.quoteSource(ctx) },
                 themeMode = themeMode,
                 onThemeChange = onThemeChange,
                 themeMonet = themeMonet,
@@ -370,7 +419,8 @@ private fun AppRoot(
                     TimetableRepository.stampLabOwner(ctx, UserStore.account(ctx))
                     PersistCookieJar(ctx).clear()
                     UserStore.clear(ctx)
-                    ctx.filesDir.resolve("courses.json").delete()
+                    userName = ""
+                    TimetableRepository.clearCourseCaches(ctx)
                     ctx.filesDir.resolve("exams.json").delete()
                     exams = emptyList()
                     NotifyScheduler.cancelAll(ctx)
@@ -448,7 +498,7 @@ private fun AppRoot(
                     label = "tab",
                 ) { currentTab -> when (currentTab) {
                     0 -> com.hpu.timetable.ui.home.HomeScreen(
-                        name = UserStore.name(ctx),
+                        name = displayName,
                         courses = s.courses,
                         currentWeek = TimetableRepository.currentWeek(),
                         onOpenSchedule = { tab = 1 },
@@ -503,9 +553,10 @@ private fun AppRoot(
                     )
                     else -> ProfileScreen(
                         refreshing = refreshing,
-                        name = UserStore.name(ctx),
+                        name = displayName,
                         account = UserStore.account(ctx),
                         courseCount = s.courses.size,
+                        timetableSource = timetableSource,
                         onSemesterChanged = {
                             // 学期起点变了：按缓存重新合并一遍，属于旧学期的实验课会被跳过
                             state = UiState.Ready(
@@ -521,17 +572,20 @@ private fun AppRoot(
                             if (!refreshing) {
                                 refreshing = true
                                 scope.launch {
+                                    val source = Settings.timetableSource(ctx)
                                     val r = com.hpu.timetable.data.auth.SessionGate.run(ctx, allowLogin = true) {
                                         JwClient(PersistCookieJar(ctx)).fetchCourses().getOrThrow()
                                     }
                                     r.onSuccess { list ->
                                         TimetableRepository.save(ctx, list)
-                                        // 顺带刷新实验课表：失败不影响教务课表更新，只在提示里说一句
-                                        val lab = com.hpu.timetable.data.auth.SessionGate.run(ctx, allowLogin = true) {
-                                            com.hpu.timetable.data.lab.LabClient(PersistCookieJar(ctx))
-                                                .fetchTimetable().getOrThrow()
-                                        }
-                                        lab.onSuccess { TimetableRepository.saveLabRaw(ctx, it) }
+                                        // 来源是「教务 + 实验」才顺带刷新实验课表；失败不影响教务课表更新，只在提示里说一句
+                                        val lab = if (source == "all") {
+                                            com.hpu.timetable.data.auth.SessionGate.run(ctx, allowLogin = true) {
+                                                com.hpu.timetable.data.lab.LabClient(PersistCookieJar(ctx))
+                                                    .fetchTimetable().getOrThrow()
+                                            }
+                                        } else null
+                                        lab?.onSuccess { TimetableRepository.saveLabRaw(ctx, it) }
                                         val merged = TimetableRepository.mergeLab(ctx, list)
                                         state = UiState.Ready(merged)
                                         // 用户显式更新后串行刷新考试；失败保留旧数据，不影响课表。
@@ -544,18 +598,22 @@ private fun AppRoot(
                                                 TimetableRepository.saveExams(ctx, updated)
                                             }
                                         }
-                                        val labCount = lab.getOrNull()
-                                            ?.let { com.hpu.timetable.data.lab.LabParser.countRaw(it) }
-                                        val tip = if (labCount != null) {
-                                            "课表已更新：" + merged.size + " 条，实验课 " + labCount + " 条"
+                                        val tip = if (source == "all") {
+                                            val labCount = lab?.getOrNull()
+                                                ?.let { com.hpu.timetable.data.lab.LabParser.countRaw(it) }
+                                            if (labCount != null) {
+                                                "课表已更新：" + merged.size + " 条，实验课 " + labCount + " 条"
+                                            } else {
+                                                "课表已更新：" + merged.size + " 条，实验课表未刷新"
+                                            }
                                         } else {
-                                            "课表已更新：" + merged.size + " 条，实验课表未刷新"
+                                            "课表已更新：" + merged.size + " 条（仅教务）"
                                         }
                                         val examTip = if (examResult.isFailure || examResult.getOrNull().isNullOrEmpty())
                                             "；考试安排未更新，保留上次数据" else ""
                                         android.widget.Toast.makeText(ctx, tip + examTip, android.widget.Toast.LENGTH_LONG).show()
                                         // 实验课表没刷新成功就把网页导入摆出来：学校改了签名或接口的话，WebView 是唯一后路
-                                        lab.exceptionOrNull()?.let { askWebLab = labFailReason(it) }
+                                        lab?.exceptionOrNull()?.let { askWebLab = labFailReason(it) }
                                     }.onFailure { e ->
                                         val msg = when (e) {
                                             is com.hpu.timetable.data.auth.ReloginCooldownException ->
@@ -578,10 +636,19 @@ private fun AppRoot(
     }
     }
     }
-    if (askLab) {
-        AskLabDialog(
-            onYes = { askLab = false; runLabImport() },
-            onNo = { askLab = false },
+    if (showGuide) {
+        com.hpu.timetable.ui.OnboardingScreen(
+            themeMode = themeMode,
+            onThemeModeChange = onThemeChange,
+            themeMonet = themeMonet,
+            onThemeMonetChange = onThemeMonetChange,
+            onDone = {
+                Settings.setOnboardingSeen(ctx, true)
+                showGuide = false
+                nameMode = Settings.nameMode(ctx)
+                customName = Settings.customName(ctx)
+                applyTimetableSource()
+            },
         )
     }
     askWebLab?.let { reason ->
@@ -630,19 +697,6 @@ private fun labFailReason(e: Throwable): String = when (e) {
         "刚重登过，" + e.waitSeconds + " 秒后再试"
     is com.hpu.timetable.data.auth.SessionExpiredException -> "登录已过期，请先重登"
     else -> e.message ?: "未知错误"
-}
-
-@Composable
-private fun AskLabDialog(onYes: () -> Unit, onNo: () -> Unit) {
-    MiuixAlertDialog(
-        show = true,
-        title = "导入实验课表？",
-        summary = "实验平台的实验课现在一起导入吗？",
-        confirmText = "导入",
-        onConfirm = onYes,
-        dismissText = "以后再说",
-        onDismissRequest = onNo,
-    )
 }
 
 /** 打开系统的「闹钟和提醒」授权页（Android 12+ 精确闹钟） */

@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.ScoreItem
 import com.hpu.timetable.data.ScoreResult
 import com.hpu.timetable.data.SemesterInfo
+import com.hpu.timetable.data.Settings
+import com.hpu.timetable.data.filterSemestersForEnrollYear
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
 import com.hpu.timetable.ui.MiuixPageScaffold
@@ -65,10 +67,11 @@ fun ScoreScreen(onBack: () -> Unit) {
         com.hpu.timetable.data.auth.SessionGate
             .run(ctx, allowLogin = false, notifyGlobal = false) { client.fetchSemesters().getOrThrow() }
             .onSuccess { list ->
-                semesters = list
+                val filtered = filterSemestersForEnrollYear(list, Settings.enrollYear(ctx))
+                semesters = filtered
                 semestersLoading = false
                 if (selected == null) {
-                    selected = list.lastOrNull { it.isCurrent } ?: list.lastOrNull()
+                    selected = filtered.lastOrNull { it.isCurrent } ?: filtered.lastOrNull()
                 }
             }
             .onFailure { e ->
@@ -89,10 +92,11 @@ fun ScoreScreen(onBack: () -> Unit) {
             com.hpu.timetable.data.auth.SessionGate
                 .run(ctx, allowLogin = true, notifyGlobal = false) { client.fetchSemesters().getOrThrow() }
                 .onSuccess { list ->
-                    semesters = list
+                    val filtered = filterSemestersForEnrollYear(list, Settings.enrollYear(ctx))
+                    semesters = filtered
                     semestersLoading = false
-                    if (list.isEmpty()) result = null
-                    if (selected == null) selected = list.lastOrNull { it.isCurrent } ?: list.lastOrNull()
+                    if (filtered.isEmpty()) result = null
+                    if (selected == null) selected = filtered.lastOrNull { it.isCurrent } ?: filtered.lastOrNull()
                 }
                 .onFailure { e ->
                     semestersLoading = false

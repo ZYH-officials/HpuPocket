@@ -92,7 +92,7 @@ class JwClient(private val cookieJar: PersistCookieJar) {
         }
     }
 
-    suspend fun fetchCourses(): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
+    suspend fun fetchCourses(semesterId: String = ""): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
         catching {
             // 先走 eams 登录入口，让 CAS 完成一次票据交换（直接访问课表页会被反复挡回）
             var loginUrl = ""
@@ -146,7 +146,7 @@ class JwClient(private val cookieJar: PersistCookieJar) {
                 .add("ignoreHead", "1")
                 .add("setting.kind", "std")
                 .add("startWeek", "")
-                .add("semester.id", "")
+                .add("semester.id", semesterId)
                 .add("ids", ids)
                 .build()
             val html = client.newCall(
@@ -358,19 +358,47 @@ class JwClient(private val cookieJar: PersistCookieJar) {
                     " head=" + js.replace(Regex("""\s+"""), " ").take(120),
             )
 
-            // 当前学期以响应自带的 semesterId 为准：页面里那个 input 是 JS 渲染的，抓不到
-            val current = Regex("""semesterId:"(\d+)"""").find(js)?.groupValues?.get(1)
+            // 当前学期按校历日期推导：第 1 学期 8 月–次年 1 月，第 2 学期 2–7 月。
+            // 响应里的 semesterId 只是回显页面默认选中项，新会话下成绩页默认是下学期，不能全信
+            val now = java.time.LocalDate.now()
+            val guessYear: String
+            val guessTerm: String
+            when {
+                now.monthValue >= 8 -> {
+                    guessYear = now.year.toString() + "-" + (now.year + 1)
+                    guessTerm = "1"
+                }
+                now.monthValue <= 1 -> {
+                    guessYear = (now.year - 1).toString() + "-" + now.year
+                    guessTerm = "1"
+                }
+                else -> {
+                    guessYear = (now.year - 1).toString() + "-" + now.year
+                    guessTerm = "2"
+                }
+            }
+            val serverCurrent = Regex("""semesterId:"(\d+)"""").find(js)?.groupValues?.get(1)
                 .orEmpty().ifBlank { pageCurrent }
-
-            val list = Regex("""\{id:(\d+),schoolYear:"([^"]*)",name:"([^"]*)"\}""")
-                .findAll(js).map { m ->
-                    val id = m.groupValues[1]
-                    SemesterInfo(
-                        id = id,
-                        label = m.groupValues[2] + " 学年第 " + m.groupValues[3] + " 学期",
-                        isCurrent = id == current,
-                    )
-                }.toList()
+            val entries = Regex("""\{id:(\d+),schoolYear:"([^"]*)",name:"([^"]*)"\}""")
+                .findAll(js).toList()
+            val guessed = entries.firstOrNull {
+                it.groupValues[2] == guessYear && it.groupValues[3] == guessTerm
+            }
+            val current = guessed?.groupValues?.get(1) ?: serverCurrent
+            val list = entries.map { m ->
+                val id = m.groupValues[1]
+                SemesterInfo(
+                    id = id,
+                    label = m.groupValues[2] + " 学年第 " + m.groupValues[3] + " 学期",
+                    isCurrent = id == current,
+                )
+            }
+            com.hpu.timetable.AppLog.event(
+                "HPU_SCORE",
+                "semesters pageCurrent=" + pageCurrent + " serverCurrent=" + serverCurrent +
+                    " guessed=" + (guessed?.groupValues?.get(1) ?: "none") + " current=" + current +
+                    " count=" + list.size,
+            )
             if (list.isEmpty() || pageCurrent.isBlank()) {
                 // 正常情况下一定有学期；解析不出来基本是被重定向到登录页，
                 // 抛过期异常才能让 SessionGate 去重登并重试。
