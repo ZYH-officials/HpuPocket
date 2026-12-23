@@ -55,7 +55,6 @@ import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
 import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
-import com.hpu.timetable.ui.AddFabMenu
 import com.hpu.timetable.ui.FloatingNavBar
 import com.hpu.timetable.ui.login.LoginScreen
 import com.hpu.timetable.ui.profile.ProfileScreen
@@ -141,10 +140,6 @@ private fun AppRoot(
     var askLab by remember { mutableStateOf(false) }
     var quote by remember { mutableStateOf<com.hpu.timetable.ui.profile.Quote?>(null) }
     var quoteTick by remember { mutableIntStateOf(0) }
-    var todos by remember { mutableStateOf<List<com.hpu.timetable.data.TodoItem>>(emptyList()) }
-    var todoTick by remember { mutableIntStateOf(0) }
-    var fabExpanded by remember { mutableStateOf(false) }
-    var addingTodo by remember { mutableStateOf(false) }
     var notices by remember { mutableStateOf(NoticeRepository.loadForDisplay(ctx)) }
     var noticeReadIds by remember { mutableStateOf(Settings.noticeReadIds(ctx)) }
     var noticeRefreshing by remember { mutableStateOf(false) }
@@ -213,11 +208,6 @@ private fun AppRoot(
     LaunchedEffect(quoteTick) {
         quote = com.hpu.timetable.ui.profile.fetchHitokoto()
     }
-    LaunchedEffect(todoTick) {
-        todos = com.hpu.timetable.data.TodoStore.list(ctx)
-    }
-    // 切页或开子页时收起新增菜单，避免浮层残留
-    LaunchedEffect(subPage, tab) { fabExpanded = false }
     LaunchedEffect(Unit) {
         noticeRefreshing = true
         NoticeRepository.refresh(ctx).onSuccess { notices = it }
@@ -329,24 +319,6 @@ private fun AppRoot(
                 onUpdate = { list ->
                     exams = list
                     TimetableRepository.saveExams(ctx, list)
-                },
-            )
-        }
-        "todo" -> {
-            com.hpu.timetable.ui.todo.TodoScreen(
-                onBack = { subPage = null },
-                onChanged = { todoTick++ },
-            )
-        }
-        "addCourse" -> {
-            com.hpu.timetable.ui.course.AddCourseScreen(
-                onBack = { subPage = null },
-                onCoursesChanged = {
-                    val cached = TimetableRepository.loadCached(ctx)
-                    if (cached != null) {
-                        state = UiState.Ready(TimetableRepository.mergeLab(ctx, cached))
-                        NotifyScheduler.rescheduleAll(ctx)
-                    }
                 },
             )
         }
@@ -536,19 +508,9 @@ private fun AppRoot(
                         notice = notices.firstOrNull(),
                         noticeUnread = notices.any { it.id !in noticeReadIds },
                         onOpenNotice = { subPage = "notices" },
-                        todos = todos,
-                        onOpenTodos = { subPage = "todo" },
                     )
                     1 -> ScheduleScreen(
                         instances = s.courses,
-                        onRemoveCustom = { id ->
-                            com.hpu.timetable.data.CustomCourseStore.remove(ctx, id)
-                            val cached = TimetableRepository.loadCached(ctx)
-                            if (cached != null) {
-                                state = UiState.Ready(TimetableRepository.mergeLab(ctx, cached))
-                                NotifyScheduler.rescheduleAll(ctx)
-                            }
-                        },
                     )
                     else -> ProfileScreen(
                         refreshing = refreshing,
@@ -623,8 +585,7 @@ private fun AppRoot(
                         },
                     )
                 } }
-                // 导航浮层：盖在内容之上，内容尾部预留 96dp 避免被遮挡；
-                // 新增按钮内嵌在胶囊右端，菜单在 Popup 里展开，不挤动胶囊、不压暗屏幕
+                // 导航浮层：盖在内容之上，内容尾部预留 96dp 避免被遮挡
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -636,20 +597,6 @@ private fun AppRoot(
                         modifier = Modifier.align(Alignment.BottomCenter),
                         selected = tab,
                         onSelect = { tab = it },
-                        fab = {
-                            AddFabMenu(
-                                expanded = fabExpanded,
-                                onExpandedChange = { fabExpanded = it },
-                                onAddCourse = {
-                                    fabExpanded = false
-                                    subPage = "addCourse"
-                                },
-                                onAddTodo = {
-                                    fabExpanded = false
-                                    addingTodo = true
-                                },
-                            )
-                        },
                     )
                 }
             }
@@ -662,16 +609,6 @@ private fun AppRoot(
         AskLabDialog(
             onYes = { askLab = false; runLabImport() },
             onNo = { askLab = false },
-        )
-    }
-    if (addingTodo) {
-        com.hpu.timetable.ui.todo.AddTodoDialog(
-            onDismiss = { addingTodo = false },
-            onSave = { title, due ->
-                com.hpu.timetable.data.TodoStore.add(ctx, title, due)
-                todoTick++
-                addingTodo = false
-            },
         )
     }
     askWebLab?.let { reason ->

@@ -49,7 +49,6 @@ import com.hpu.timetable.R
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.ExamItem
 import com.hpu.timetable.data.Notice
-import com.hpu.timetable.data.TodoItem
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -80,8 +79,6 @@ fun HomeScreen(
     notice: Notice? = null,
     noticeUnread: Boolean = false,
     onOpenNotice: () -> Unit = {},
-    todos: List<TodoItem> = emptyList(),
-    onOpenTodos: () -> Unit = {},
 ) {
     var minuteTick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
@@ -251,10 +248,8 @@ fun HomeScreen(
             hwConfigured = hwConfigured,
             hwPending = hwPending,
             exams = exams,
-            todos = todos,
             onOpenHomework = onOpenHomework,
             onOpenExams = onOpenExams,
-            onOpenTodos = onOpenTodos,
         )
 
         Spacer(Modifier.height(22.dp))
@@ -282,16 +277,14 @@ fun HomeScreen(
     }
 }
 
-/** 待办 / 作业 / 考试合并成一张提醒卡；每格进入对应页面 */
+/** 作业 / 考试合并成一张提醒卡；每格进入对应页面 */
 @Composable
 private fun ReminderCard(
     hwConfigured: Boolean,
     hwPending: Int?,
     exams: List<ExamItem>,
-    todos: List<TodoItem>,
     onOpenHomework: () -> Unit,
     onOpenExams: () -> Unit,
-    onOpenTodos: () -> Unit,
 ) {
     val nearest = exams.filter { it.isScheduled }.mapNotNull { e ->
         val d = runCatching {
@@ -301,10 +294,6 @@ private fun ReminderCard(
         }.getOrNull()
         if (d != null && d >= 0) e to d else null
     }.minByOrNull { it.second }
-
-    val todoUndone = todos.count { !it.done }
-    val todoNearest = todos.filter { !it.done && it.due.isNotBlank() }
-        .minByOrNull { it.due }?.due
 
     val hwValue = when {
         hwPending != null && hwPending > 0 -> hwPending.toString() + " 项未交"
@@ -333,15 +322,6 @@ private fun ReminderCard(
             .heightIn(min = 96.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ReminderCell(
-            label = "待办",
-            value = if (todoUndone > 0) todoUndone.toString() + " 项" else "暂无",
-            note = if (todoUndone > 0 && todoNearest != null) "截止 " + todoNearest.takeLast(5) else null,
-            valueColor = if (todoUndone > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-            onClick = onOpenTodos,
-        )
-        ReminderDivider()
         ReminderCell(
             label = "作业",
             value = hwValue,

@@ -70,7 +70,6 @@ private const val TOTAL_WEEKS = 20
 @Composable
 fun ScheduleScreen(
     instances: List<CourseInstance>,
-    onRemoveCustom: (Long) -> Unit = {},
 ) {
     var today by remember { mutableStateOf(LocalDate.now()) }
     // 整点分钟对齐刷新：页面挂着跨天时，日期/周次也要跟着走
@@ -89,7 +88,6 @@ fun ScheduleScreen(
     ) { TOTAL_WEEKS }
     val week = pagerState.currentPage + 1
     var selected by remember { mutableStateOf<CourseInstance?>(null) }
-    var pendingRemove by remember { mutableStateOf<CourseInstance?>(null) }
 
     val todayItems = remember(currentWeek, instances) {
         instances.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
@@ -259,26 +257,6 @@ fun ScheduleScreen(
             item = item,
             all = instances,
             onDismiss = { selected = null },
-            onRemove = {
-                selected = null
-                pendingRemove = it
-            },
-        )
-    }
-    pendingRemove?.let { item ->
-        AlertDialog(
-            onDismissRequest = { pendingRemove = null },
-            title = { Text("删除手动课程") },
-            text = { Text("「" + item.course + "」将从课表中移除，确定删除？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRemoveCustom(item.customId)
-                    pendingRemove = null
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRemove = null }) { Text("取消") }
-            },
         )
     }
 }
@@ -288,7 +266,6 @@ private fun CourseDetailDialog(
     item: CourseInstance,
     all: List<CourseInstance>,
     onDismiss: () -> Unit,
-    onRemove: (CourseInstance) -> Unit = {},
 ) {
     val weeks = remember(item) {
         all.filter {
@@ -298,14 +275,7 @@ private fun CourseDetailDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (item.customId != 0L) {
-                    TextButton(onClick = { onRemove(item) }) {
-                        Text("删除", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                TextButton(onClick = onDismiss) { Text("关闭") }
-            }
+            TextButton(onClick = onDismiss) { Text("关闭") }
         },
         title = { Text(item.course, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
         text = {
