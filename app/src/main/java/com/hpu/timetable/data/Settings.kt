@@ -7,6 +7,7 @@ import java.time.LocalDate
 object Settings {
     private const val KEY_START = "semester_start"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_MONET = "theme_monet"
     private const val PREFS = "hpu_settings"
 
     private const val KEY_CLASS_ON = "notify_class_on"
@@ -34,6 +35,13 @@ object Settings {
 
     fun setThemeMode(ctx: Context, mode: String) {
         prefs(ctx).edit().putString(KEY_THEME, mode).apply()
+    }
+
+    /** 主题色是否跟随系统壁纸（Monet）；false 为 Miuix 默认配色 */
+    fun themeMonet(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_MONET, false)
+
+    fun setThemeMonet(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_MONET, on).apply()
     }
 
     // ---------- 通知设置 ----------

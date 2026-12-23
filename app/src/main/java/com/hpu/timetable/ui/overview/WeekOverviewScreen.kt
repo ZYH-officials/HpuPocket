@@ -1,6 +1,5 @@
 package com.hpu.timetable.ui.overview
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,18 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +24,11 @@ import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.TimetableRepository
 import com.hpu.timetable.notify.SchedulePlanner
+import com.hpu.timetable.ui.MiuixPageScaffold
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -39,6 +38,7 @@ private val DAY_CN = listOf("周一", "周二", "周三", "周四", "周五", "�
 @Composable
 fun WeekOverviewScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val c = MiuixTheme.colorScheme
     val week = remember { TimetableRepository.currentWeek() + 1 }
     val monday = remember { TimetableRepository.mondayOf(week) }
 
@@ -53,63 +53,53 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
             d != null && !d.isBefore(monday) && !d.isAfter(monday.plusDays(6))
         }
     }
+    val fmt = DateTimeFormatter.ofPattern("M/d")
 
-    BackHandler { onBack() }
-
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("‹ 返回", fontSize = 14.sp) }
-        }
-        Text(
-            "下周概览",
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-        )
-        val fmt = DateTimeFormatter.ofPattern("M/d")
-        Text(
-            "第 $week 周 · " + monday.format(fmt) + " - " + monday.plusDays(6).format(fmt) +
-                " · 共 " + courses.size + " 节",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-        )
-
+    MiuixPageScaffold(
+        title = "下周概览",
+        onBack = onBack,
+        subtitle = "第 $week 周 · " + monday.format(fmt) + " - " + monday.plusDays(6).format(fmt) +
+            " · 共 " + courses.size + " 节",
+    ) { padding, scrollMod ->
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            Modifier
+                .fillMaxSize()
+                .then(scrollMod)
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(horizontal = 12.dp),
         ) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             if (exams.isNotEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                Card(
+                    colors = CardDefaults.defaultColors(
+                        color = c.errorContainer.copy(alpha = 0.45f),
+                        contentColor = c.onErrorContainer,
+                    ),
                 ) {
-                    Text("下周有考试", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    exams.forEach { e ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            e.course + " · " + (if (e.isScheduled) e.date + " " + e.timeRange + " · " + e.place else "时间地点待安排"),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
-                        )
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("下周有考试", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        exams.forEach { e ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                e.course + " · " + (if (e.isScheduled) e.date + " " + e.timeRange + " · " + e.place else "时间地点待安排"),
+                                fontSize = 12.sp,
+                                color = c.onErrorContainer.copy(alpha = 0.9f),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
             }
 
             if (courses.isEmpty()) {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("下周没有课", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Card(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("下周没有课", fontSize = 13.sp, color = c.onSurfaceVariantSummary)
+                    }
                 }
             } else {
                 for (d in 1..7) {
@@ -117,39 +107,35 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
                     if (dayCourses.isEmpty()) continue
                     val date = monday.plusDays((d - 1).toLong())
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             DAY_CN[d - 1],
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
+                            color = c.onBackground,
                         )
-                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             date.format(fmt),
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = c.onBackgroundVariant,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
                             dayCourses.size.toString() + " 节",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = c.onBackgroundVariant,
                         )
                     }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        dayCourses.forEachIndexed { i, c ->
-                            CourseLine(c)
+                    Card(Modifier.fillMaxWidth()) {
+                        dayCourses.forEachIndexed { i, course ->
+                            CourseLine(course)
                             if (i != dayCourses.lastIndex) {
                                 Box(
                                     Modifier.fillMaxWidth().padding(start = 14.dp).height(0.5.dp)
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                        .background(c.dividerLine.copy(alpha = 0.4f)),
                                 )
                             }
                         }
@@ -157,13 +143,14 @@ fun WeekOverviewScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                 }
             }
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
 private fun CourseLine(c: CourseInstance) {
+    val colors = MiuixTheme.colorScheme
     val start = SchedulePlanner.BIG_STARTS.getOrNull((c.big - 1).coerceIn(0, 4))
     val time = if (start != null) String.format("%02d:%02d", start.hour, start.minute) else ""
     Row(
@@ -173,11 +160,17 @@ private fun CourseLine(c: CourseInstance) {
         Text(
             time,
             fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.onSurfaceVariantSummary,
             modifier = Modifier.padding(end = 10.dp),
         )
         Column(Modifier.weight(1f)) {
-            Text(c.course, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                c.course,
+                fontSize = 13.sp,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             val sub = listOfNotNull(
                 c.room.ifBlank { null },
                 c.teacher.ifBlank { null },
@@ -186,7 +179,7 @@ private fun CourseLine(c: CourseInstance) {
                 Text(
                     sub,
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -196,7 +189,7 @@ private fun CourseLine(c: CourseInstance) {
             Text(
                 "连" + c.span + "节",
                 fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.primary,
             )
         }
     }

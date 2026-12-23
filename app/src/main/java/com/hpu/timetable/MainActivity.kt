@@ -16,19 +16,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,18 +40,22 @@ import androidx.core.content.ContextCompat
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.NoticeRepository
 import com.hpu.timetable.data.Settings
-import com.hpu.timetable.data.ThemeStore
 import com.hpu.timetable.data.TimetableRepository
 import com.hpu.timetable.data.UserStore
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
 import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
-import com.hpu.timetable.ui.FloatingNavBar
+import com.hpu.timetable.ui.HpuNavBar
+import com.hpu.timetable.ui.MiuixAlertDialog
 import com.hpu.timetable.ui.login.LoginScreen
 import com.hpu.timetable.ui.profile.ProfileScreen
 import com.hpu.timetable.ui.schedule.ScheduleScreen
 import com.hpu.timetable.ui.theme.HpuTimetableTheme
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 sealed interface UiState {
     data object Loading : UiState
@@ -75,29 +71,18 @@ class MainActivity : ComponentActivity() {
         readNavIntent(intent)
         setContent {
             var themeMode by remember { mutableStateOf(Settings.themeMode(this)) }
-            var themeSeed by remember { mutableStateOf(ThemeStore.seed(this)) }
-            var themeStyle by remember { mutableStateOf(ThemeStore.style(this)) }
-            val dark = when (themeMode) {
-                "dark" -> true
-                "light" -> false
-                else -> androidx.compose.foundation.isSystemInDarkTheme()
-            }
-            HpuTimetableTheme(darkTheme = dark, seed = themeSeed, style = themeStyle) {
+            var themeMonet by remember { mutableStateOf(Settings.themeMonet(this)) }
+            HpuTimetableTheme(themeMode = themeMode, monet = themeMonet) {
                 AppRoot(
                     themeMode = themeMode,
                     onThemeChange = {
                         Settings.setThemeMode(this, it)
                         themeMode = it
                     },
-                    themeSeed = themeSeed,
-                    onThemeSeedChange = {
-                        ThemeStore.setSeed(this, it)
-                        themeSeed = it
-                    },
-                    themeStyle = themeStyle,
-                    onThemeStyleChange = {
-                        ThemeStore.setStyle(this, it)
-                        themeStyle = it
+                    themeMonet = themeMonet,
+                    onThemeMonetChange = {
+                        Settings.setThemeMonet(this, it)
+                        themeMonet = it
                     },
                 )
             }
@@ -127,10 +112,8 @@ object NavRequest {
 private fun AppRoot(
     themeMode: String,
     onThemeChange: (String) -> Unit,
-    themeSeed: Int?,
-    onThemeSeedChange: (Int?) -> Unit,
-    themeStyle: String,
-    onThemeStyleChange: (String) -> Unit,
+    themeMonet: Boolean,
+    onThemeMonetChange: (Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
     var state by remember { mutableStateOf<UiState>(UiState.Loading) }
@@ -279,9 +262,12 @@ private fun AppRoot(
         }
     }
 
-    // 用 Surface 而不是 Box：Surface 会把 contentColor 设成 onBackground，
-    // 这样所有没显式写颜色的 Text 在深色模式下才是浅色，而不是默认的黑。
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    // 最外层 Scaffold 同时当 Miuix 弹窗宿主：AppRoot 级别的提示弹窗也要挂在它的 popupHost 上才会显示
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MiuixTheme.colorScheme.surface,
+    ) { _ ->
+    Box(Modifier.fillMaxSize()) {
     when (val s = state) {
         is UiState.Loading -> LoadingScreen()
 
@@ -353,10 +339,8 @@ private fun AppRoot(
                 onOpenAbout = { subPage = "about" },
                 themeMode = themeMode,
                 onThemeChange = onThemeChange,
-                themeSeed = themeSeed,
-                onThemeSeedChange = onThemeSeedChange,
-                themeStyle = themeStyle,
-                onThemeStyleChange = onThemeStyleChange,
+                themeMonet = themeMonet,
+                onThemeMonetChange = onThemeMonetChange,
                 onImportLab = { runLabImport() },
                 onImportLabWeb = { subPage = null; importing = true },
                 onImportJson = { json ->
@@ -450,6 +434,9 @@ private fun AppRoot(
         )
         else -> Scaffold(
             contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                HpuNavBar(selected = tab, onSelect = { tab = it })
+            },
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
                 AnimatedContent(
@@ -585,20 +572,6 @@ private fun AppRoot(
                         },
                     )
                 } }
-                // 导航浮层：盖在内容之上，内容尾部预留 96dp 避免被遮挡
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                ) {
-                    FloatingNavBar(
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        selected = tab,
-                        onSelect = { tab = it },
-                    )
-                }
             }
         }
         }
@@ -612,56 +585,42 @@ private fun AppRoot(
         )
     }
     askWebLab?.let { reason ->
-        AlertDialog(
+        MiuixAlertDialog(
+            show = true,
+            title = "自动导入失败",
+            summary = "原因：" + reason + "\n改用网页导入？",
+            confirmText = "网页导入",
+            onConfirm = { askWebLab = null; subPage = null; importing = true },
+            dismissText = "算了",
             onDismissRequest = { askWebLab = null },
-            title = { Text("自动导入失败") },
-            text = { Text("原因：" + reason + "\n改用网页导入？") },
-            confirmButton = {
-                TextButton(onClick = { askWebLab = null; subPage = null; importing = true }) { Text("网页导入") }
-            },
-            dismissButton = {
-                TextButton(onClick = { askWebLab = null }) { Text("算了") }
-            },
         )
     }
     if (askExactAlarm) {
-        AlertDialog(
+        MiuixAlertDialog(
+            show = true,
+            title = "开启精确提醒",
+            summary = "精确提醒需要「闹钟和提醒」权限，否则可能晚几分钟。",
+            confirmText = "去开启",
+            onConfirm = { askExactAlarm = false; openExactAlarmSettings(ctx) },
+            dismissText = "以后再说",
             onDismissRequest = { askExactAlarm = false },
-            title = { Text("开启精确提醒") },
-            text = {
-                Text(
-                    "精确提醒需要「闹钟和提醒」权限，否则" +
-                        "可能晚几分钟。"
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { askExactAlarm = false; openExactAlarmSettings(ctx) }) { Text("去开启") }
-            },
-            dismissButton = {
-                TextButton(onClick = { askExactAlarm = false }) { Text("以后再说") }
-            },
         )
     }
     if (sessionExpired) {
-        AlertDialog(
+        MiuixAlertDialog(
+            show = true,
+            title = "登录验证未通过",
+            summary = "刚才的请求未通过登录验证。可以稍后重试，或前往登录页。",
+            confirmText = "去登录",
+            onConfirm = {
+                sessionExpired = false
+                state = UiState.NeedLogin
+                tab = 0
+            },
+            dismissText = "以后再说",
             onDismissRequest = { sessionExpired = false },
-            title = { Text("登录验证未通过") },
-            text = {
-                Text(
-                    "刚才的请求未通过登录验证。可以稍后重试，或前往登录页。"
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    sessionExpired = false
-                    state = UiState.NeedLogin
-                    tab = 0
-                }) { Text("去登录") }
-            },
-            dismissButton = {
-                TextButton(onClick = { sessionExpired = false }) { Text("以后再说") }
-            },
         )
+    }
     }
 }
 
@@ -675,18 +634,14 @@ private fun labFailReason(e: Throwable): String = when (e) {
 
 @Composable
 private fun AskLabDialog(onYes: () -> Unit, onNo: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
+    MiuixAlertDialog(
+        show = true,
+        title = "导入实验课表？",
+        summary = "实验平台的实验课现在一起导入吗？",
+        confirmText = "导入",
+        onConfirm = onYes,
+        dismissText = "以后再说",
         onDismissRequest = onNo,
-        title = { Text("导入实验课表？") },
-        text = {
-            Text("实验平台的实验课现在一起导入吗？")
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onYes) { Text("导入") }
-        },
-        dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onNo) { Text("以后再说") }
-        },
     )
 }
 
@@ -704,17 +659,16 @@ private fun openExactAlarmSettings(ctx: android.content.Context) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LoadingScreen() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            LoadingIndicator(Modifier.size(40.dp))
+            CircularProgressIndicator(Modifier.size(40.dp), size = 40.dp)
             androidx.compose.foundation.layout.Spacer(Modifier.size(14.dp))
             Text(
                 "正在读取课表…",
                 fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }

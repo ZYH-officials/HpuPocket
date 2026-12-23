@@ -17,7 +17,9 @@ if (hasReleaseKey) {
 android {
     namespace = "com.hpu.timetable"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
@@ -90,7 +92,11 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
-    implementation(libs.material.kolor)
+    implementation(libs.miuix.ui)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.icons.symbol)
+    implementation(libs.miuix.material)
+    implementation(libs.material.color.utilities)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

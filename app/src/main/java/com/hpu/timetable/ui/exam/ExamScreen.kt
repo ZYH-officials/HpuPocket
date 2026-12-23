@@ -4,22 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,12 +29,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hpu.timetable.ui.MiuixAlertDialog
 import com.hpu.timetable.data.ExamItem
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
+import com.hpu.timetable.ui.MiuixPageScaffold
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /** 考试安排页（从首页快捷入口进入） */
 @Composable
@@ -45,6 +58,7 @@ fun ExamScreen(
     onUpdate: (List<ExamItem>) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val c = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -70,166 +84,155 @@ fun ExamScreen(
             }
         } finally { refreshing = false }
     }
-    androidx.compose.runtime.LaunchedEffect(Unit) { refresh(false) }
+    LaunchedEffect(Unit) { refresh(false) }
 
-    // 子页面没有导航栈，不接管返回事件的话侧滑/返回键会直接退出 App
-    androidx.activity.compose.BackHandler { onBack() }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("‹ 返回", fontSize = 14.sp) }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { input = ""; pasting = true }) {
-                Text("粘贴", fontSize = 13.sp)
-            }
-            TextButton(
-                onClick = {
-                    scope.launch { refresh(true) }
-                },
-                enabled = !refreshing,
-            ) {
-                Text(
-                    when {
-                        com.hpu.timetable.data.auth.SessionGate.relogging -> "重登中…"
-                        refreshing -> "刷新中…"
-                        else -> "刷新"
-                    },
-                    fontSize = 13.sp,
+    MiuixPageScaffold(
+        title = "考试安排",
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = { input = ""; pasting = true }) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                    contentDescription = "粘贴",
+                    tint = c.onSurfaceVariantSummary,
+                    modifier = Modifier.size(24.dp),
                 )
             }
-        }
-        Text(
-            "考试安排",
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-        )
-
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            IconButton(
+                onClick = { scope.launch { refresh(true) } },
+                enabled = !refreshing,
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(20.dp), size = 20.dp)
+                } else {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "刷新",
+                        tint = c.onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        },
+    ) { padding, scrollMod ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().overScrollVertical().then(scrollMod),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 4.dp,
+                bottom = padding.calculateBottomPadding() + 28.dp,
+                start = 12.dp,
+                end = 12.dp,
+            ),
         ) {
-            notice?.let {
-                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp))
+            notice?.let { text ->
+                item(key = "notice") {
+                    Text(
+                        text,
+                        fontSize = 12.sp,
+                        color = c.onBackgroundVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
             }
             if (exams.isEmpty()) {
-                Spacer(Modifier.height(24.dp))
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (refreshing) "正在加载考试安排…" else "尚无可显示的考试安排", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item(key = "empty") {
+                    Card(Modifier.fillMaxWidth()) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (refreshing) "正在加载考试安排…" else "尚无可显示的考试安排",
+                                fontSize = 13.sp,
+                                color = c.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
                 }
             } else {
-                Spacer(Modifier.height(10.dp))
-                exams.forEach { e ->
+                items(exams) { e ->
                     val days = runCatching {
                         java.time.temporal.ChronoUnit.DAYS.between(
                             java.time.LocalDate.now(), java.time.LocalDate.parse(e.date),
                         )
                     }.getOrNull()
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                e.course,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (days != null && days in 0..10) {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(
-                                            if (days <= 3) MaterialTheme.colorScheme.errorContainer
-                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    e.course,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (days != null && days in 0..10) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (days <= 3) c.errorContainer
+                                                else c.primary.copy(alpha = 0.14f)
+                                            )
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            if (days == 0L) "今天" else "还有 " + days + " 天",
+                                            fontSize = 10.sp,
+                                            color = if (days <= 3) c.onErrorContainer else c.primary,
                                         )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        if (days == 0L) "今天" else "还有 " + days + " 天",
-                                        fontSize = 10.sp,
-                                        color = if (days <= 3) MaterialTheme.colorScheme.onErrorContainer
-                                        else MaterialTheme.colorScheme.primary,
-                                    )
+                                    }
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                e.type,
+                                fontSize = 12.sp,
+                                color = c.onSurfaceVariantSummary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (e.isScheduled) e.date + " " + e.timeRange + " · " + e.place
+                                else "时间地点待安排",
+                                fontSize = 12.sp,
+                                color = c.onSurfaceVariantSummary,
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            e.type,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            if (e.isScheduled) e.date + " " + e.timeRange + " · " + e.place
-                            else "时间地点待安排",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                    Spacer(Modifier.height(10.dp))
                 }
             }
-            Spacer(Modifier.height(30.dp))
         }
     }
 
     if (pasting) {
-        AlertDialog(
-            onDismissRequest = { pasting = false },
-            title = { Text("粘贴考试页面 HTML") },
-            text = {
-                Column {
-                    Text(
-                        "浏览器打开「我的考试」→ 查看网页源代码 → 全选复制 → 粘到这里",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 6,
-                        label = { Text("HTML") },
-                    )
+        MiuixAlertDialog(
+            show = true,
+            title = "粘贴考试页面 HTML",
+            summary = "浏览器打开「我的考试」→ 查看网页源代码 → 全选复制 → 粘到这里",
+            confirmText = "解析",
+            onConfirm = {
+                val parsed = com.hpu.timetable.data.jw.ExamParser.parse(input)
+                if (parsed.isNotEmpty()) {
+                    onUpdate(parsed)
+                    notice = "已从粘贴内容更新 " + parsed.size + " 条考试"
+                } else {
+                    notice = "没解析到考试数据"
                 }
+                pasting = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val parsed = com.hpu.timetable.data.jw.ExamParser.parse(input)
-                    if (parsed.isNotEmpty()) {
-                        onUpdate(parsed)
-                        notice = "已从粘贴内容更新 " + parsed.size + " 条考试"
-                    } else {
-                        notice = "没解析到考试数据"
-                    }
-                    pasting = false
-                }) { Text("解析") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pasting = false }) { Text("取消") }
-            },
-        )
+            onDismissRequest = { pasting = false },
+        ) {
+            TextField(
+                value = input,
+                onValueChange = { input = it },
+                label = "HTML",
+                minLines = 4,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
-}
-
-private fun toast(ctx: android.content.Context, msg: String) {
-    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
 }

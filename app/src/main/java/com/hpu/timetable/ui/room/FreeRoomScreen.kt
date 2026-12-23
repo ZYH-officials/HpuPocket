@@ -1,32 +1,23 @@
 package com.hpu.timetable.ui.room
 
 import androidx.compose.foundation.background
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,12 +31,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.Building
 import com.hpu.timetable.data.RoomDay
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.jw.JwClient
+import com.hpu.timetable.ui.MiuixPageScaffold
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 
 private val WEEK_CN = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -55,10 +56,10 @@ private val SLOT_TIMES = listOf(
 )
 
 /** 空闲教室：先选楼，再看那天这栋楼每间教室哪几节空 */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FreeRoomScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val c = MiuixTheme.colorScheme
     val client = remember { JwClient(PersistCookieJar(ctx)) }
     var buildings by remember { mutableStateOf<List<Building>>(emptyList()) }
     var building by remember { mutableStateOf<Building?>(null) }
@@ -66,12 +67,9 @@ fun FreeRoomScreen(onBack: () -> Unit) {
     var rooms by remember { mutableStateOf<List<RoomDay>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     // 本次请求是否绕过缓存：只有点「刷新」才置 true，换楼/换日期都用 10 分钟内的缓存
     var force by remember { mutableStateOf(false) }
-
-    BackHandler { onBack() }
 
     fun errText(e: Throwable): String = when (e) {
         is com.hpu.timetable.data.auth.ReloginCooldownException ->
@@ -126,101 +124,119 @@ fun FreeRoomScreen(onBack: () -> Unit) {
         loading = false
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("‹ 返回", fontSize = 14.sp) }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { force = true; tick++ }, enabled = !loading) {
-                Text(if (loading) "查询中…" else "刷新", fontSize = 13.sp)
+    val buildingItems = if (buildings.isEmpty()) {
+        listOf(
+            when {
+                loading -> "加载中…"
+                error != null -> "加载失败"
+                else -> "暂不可用"
             }
-        }
-        Text(
-            "空闲教室",
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
+    } else {
+        buildings.map { it.name }
+    }
 
-        // 教学楼
-        Row(
+    MiuixPageScaffold(
+        title = "空闲教室",
+        onBack = onBack,
+        actions = {
+            IconButton(
+                onClick = { force = true; tick++ },
+                enabled = !loading,
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(Modifier.size(20.dp), size = 20.dp)
+                } else {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "刷新空闲教室",
+                        tint = c.onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        },
+    ) { padding, scrollMod ->
+        Column(
             Modifier
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .clickable(enabled = buildings.isNotEmpty()) { picking = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .then(scrollMod)
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(horizontal = 12.dp),
         ) {
-            Text("教学楼", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                building?.name ?: when {
-                    loading && buildings.isEmpty() -> "加载中…"
-                    error != null && buildings.isEmpty() -> "加载失败"
-                    buildings.isEmpty() -> "暂不可用"
-                    else -> "请选择"
-                },
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            Text("▾", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+            Spacer(Modifier.height(4.dp))
 
-        // 日期
-        Row(
-            Modifier
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = { date = date.minusDays(1); tick++ },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            ) { Text("‹", fontSize = 20.sp) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    date.monthValue.toString() + " 月 " + date.dayOfMonth + " 日 · " +
-                        WEEK_CN[date.dayOfWeek.value - 1],
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    "按 5 个大节",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // 教学楼
+            Card(Modifier.fillMaxWidth()) {
+                OverlayDropdownPreference(
+                    title = "教学楼",
+                    items = buildingItems,
+                    selectedIndex = buildings.indexOfFirst { it.id == building?.id }.coerceAtLeast(0),
+                    enabled = buildings.isNotEmpty(),
+                    onSelectedIndexChange = { i ->
+                        buildings.getOrNull(i)?.let { building = it; tick++ }
+                    },
                 )
             }
-            TextButton(
-                onClick = { date = date.plusDays(1); tick++ },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            ) { Text("›", fontSize = 20.sp) }
-        }
+            Spacer(Modifier.height(8.dp))
 
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        ) {
-            Spacer(Modifier.height(10.dp))
+            // 日期
+            Card(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { date = date.minusDays(1); tick++ },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("‹", fontSize = 20.sp, color = c.primary)
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            date.monthValue.toString() + " 月 " + date.dayOfMonth + " 日 · " +
+                                WEEK_CN[date.dayOfWeek.value - 1],
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.onSurface,
+                        )
+                        Text(
+                            "按 5 个大节",
+                            fontSize = 10.sp,
+                            color = c.onSurfaceVariantSummary,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { date = date.plusDays(1); tick++ },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("›", fontSize = 20.sp, color = c.primary)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
             when {
                 loading -> Row(
                     Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LoadingIndicator(Modifier.size(18.dp))
+                    CircularProgressIndicator(Modifier.size(18.dp), size = 18.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("正在查询…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("正在查询…", fontSize = 12.sp, color = c.onBackgroundVariant)
                 }
 
-                error != null -> NoticeCard("查询失败", error ?: "", { tick++ })
+                error != null -> RoomNoticeCard("查询失败", error ?: "", { tick++ })
 
-                rooms != null && rooms!!.isEmpty() -> NoticeCard(
+                rooms != null && rooms!!.isEmpty() -> RoomNoticeCard(
                     "这天没有空闲教室",
                     "换个日期或楼看看",
                     null,
@@ -228,82 +244,34 @@ fun FreeRoomScreen(onBack: () -> Unit) {
 
                 rooms != null -> Matrix(rooms!!)
             }
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(24.dp))
         }
-    }
-
-    if (picking) {
-        AlertDialog(
-            onDismissRequest = { picking = false },
-            shape = RoundedCornerShape(20.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = {
-                Text(
-                    "选择教学楼",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
-            },
-            text = {
-                LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(buildings) { b ->
-                        val on = b.id == building?.id
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                    else MaterialTheme.colorScheme.surface
-                                )
-                                .clickable { building = b; picking = false; tick++ }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                b.name,
-                                fontSize = 14.sp,
-                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (on) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (on) Text("✓", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { picking = false }) { Text("关闭") } },
-        )
     }
 }
 
 @Composable
 private fun Matrix(rooms: List<RoomDay>) {
+    val c = MiuixTheme.colorScheme
     // 表头
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
         Text(
             "教室",
             fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = c.onBackgroundVariant,
             modifier = Modifier.weight(2.3f),
         )
         SLOT_LABELS.forEachIndexed { i, label ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
                 Text(
                     SLOT_TIMES[i],
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = c.onBackgroundVariant,
                 )
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(c.dividerLine.copy(alpha = 0.4f)))
     Spacer(Modifier.height(4.dp))
 
     rooms.forEach { r ->
@@ -314,8 +282,9 @@ private fun Matrix(rooms: List<RoomDay>) {
                 Text(
                     r.name.substringBefore("（"),
                     fontSize = 11.sp,
+                    color = c.onBackground,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val sub = listOfNotNull(
                     r.capacity.takeIf { it.isNotBlank() && it != "0" }?.let { it + " 座" },
@@ -325,9 +294,9 @@ private fun Matrix(rooms: List<RoomDay>) {
                     Text(
                         sub,
                         fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = c.onBackgroundVariant,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -340,7 +309,7 @@ private fun Matrix(rooms: List<RoomDay>) {
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 if (free) Color(0xFF5FB878).copy(alpha = 0.85f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                else c.surfaceContainerHigh
                             )
                     )
                 }
@@ -355,43 +324,54 @@ private fun Matrix(rooms: List<RoomDay>) {
                 .background(Color(0xFF5FB878).copy(alpha = 0.85f))
         )
         Spacer(Modifier.width(5.dp))
-        Text("空闲", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("空闲", fontSize = 10.sp, color = c.onBackgroundVariant)
         Spacer(Modifier.width(14.dp))
         Box(
             Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .background(c.surfaceContainerHigh)
         )
         Spacer(Modifier.width(5.dp))
-        Text("有课", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("有课", fontSize = 10.sp, color = c.onBackgroundVariant)
     }
     Spacer(Modifier.height(4.dp))
     Text(
         "共 " + rooms.size + " 间 · 只列有空的教室",
         fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = c.onBackgroundVariant,
     )
 }
 
 @Composable
-private fun NoticeCard(title: String, body: String, onRetry: (() -> Unit)?) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+private fun RoomNoticeCard(title: String, body: String, onRetry: (() -> Unit)?) {
+    val c = MiuixTheme.colorScheme
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(
+            color = c.secondaryContainer.copy(alpha = 0.6f),
+            contentColor = c.onSecondaryContainer,
+        ),
     ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            body,
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-        )
-        if (onRetry != null) {
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onRetry) { Text("重试", fontSize = 12.sp) }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                body,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+                color = c.onSecondaryContainer.copy(alpha = 0.85f),
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "重试",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.primary,
+                    modifier = Modifier
+                        .clickable(onClick = onRetry)
+                        .padding(vertical = 4.dp),
+                )
+            }
         }
     }
 }

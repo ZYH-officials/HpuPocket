@@ -18,14 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,6 +47,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 一轮验证码：page/token/图片必须一起发布，缺一不可提交 */
 private data class CaptchaRound(
@@ -62,10 +61,10 @@ private data class CaptchaRound(
     val bitmap: Bitmap,
 )
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
     val ctx = LocalContext.current
+    val c = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
     val cookieJar = remember { PersistCookieJar(ctx) }
     val cas = remember { CasClient(cookieJar) }
@@ -92,12 +91,12 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
             when (val opened = cas.openLoginPage()) {
                 is CasClient.OpenLoginResult.Form -> {
                     directEntry = false
-                    val c = cas.fetchCaptcha()
-                    val bytes = Base64.decode(c.base64.substringAfter(','), Base64.DEFAULT)
+                    val cap = cas.fetchCaptcha()
+                    val bytes = Base64.decode(cap.base64.substringAfter(','), Base64.DEFAULT)
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         ?: error("验证码图片解码失败")
                     // 三项都拿到才发布，避免旧 page 配新 token
-                    round = CaptchaRound(opened.page, c.token, bmp)
+                    round = CaptchaRound(opened.page, cap.token, bmp)
                 }
 
                 CasClient.OpenLoginResult.AlreadyAuthenticated -> {
@@ -179,27 +178,27 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("河南理工大学", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Text("河南理工大学", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.onBackground)
         Text(
             "统一身份认证登录",
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = c.onBackgroundVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 28.dp),
         )
 
-        OutlinedTextField(
+        TextField(
             value = username,
             onValueChange = { username = it },
-            label = { Text("学号") },
+            label = "学号",
             singleLine = true,
             enabled = !loading && !refreshing,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
+        TextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("密码") },
+            label = "密码",
             singleLine = true,
             enabled = !loading && !refreshing,
             visualTransformation = PasswordVisualTransformation(),
@@ -207,10 +206,10 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
         )
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            TextField(
                 value = captchaInput,
                 onValueChange = { captchaInput = it },
-                label = { Text("验证码（算式结果）") },
+                label = "验证码（算式结果）",
                 singleLine = true,
                 enabled = !loading && !refreshing && !directEntry,
                 modifier = Modifier.weight(1f),
@@ -220,7 +219,7 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
                 Modifier
                     .size(112.dp, 56.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(c.surfaceContainerHigh)
                     .clickable(enabled = !loading && !refreshing && !directEntry) {
                         scope.launch { refreshCaptcha() }
                     },
@@ -228,14 +227,14 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
             ) {
                 val r = round
                 when {
-                    directEntry -> Text("已登录", fontSize = 12.sp)
-                    refreshing -> Text("刷新中…", fontSize = 11.sp, textAlign = TextAlign.Center)
+                    directEntry -> Text("已登录", fontSize = 12.sp, color = c.onSurface)
+                    refreshing -> Text("刷新中…", fontSize = 11.sp, color = c.onSurface, textAlign = TextAlign.Center)
                     r != null -> Image(
                         bitmap = r.bitmap.asImageBitmap(),
                         contentDescription = "验证码",
                         modifier = Modifier.fillMaxSize(),
                     )
-                    else -> Text("点我刷新", fontSize = 11.sp, textAlign = TextAlign.Center)
+                    else -> Text("点我刷新", fontSize = 11.sp, color = c.onSurface, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -258,11 +257,11 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
             )
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("记住密码", fontSize = 13.sp)
+                Text("记住密码", fontSize = 13.sp, color = c.onBackground)
                 Text(
                     "过期后自动重登，密码加密保存",
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = c.onBackgroundVariant,
                 )
             }
         }
@@ -360,26 +359,39 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
             },
             enabled = !loading && !refreshing && (directEntry || round != null),
             modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(),
         ) {
-            if (loading) LoadingIndicator(Modifier.size(20.dp))
-            else Text(
-                if (directEntry) "进 入" else "登 录",
+            Text(
+                when {
+                    loading && directEntry -> "正在确认…"
+                    loading -> "正在登录…"
+                    directEntry -> "进 入"
+                    else -> "登 录"
+                },
                 fontSize = 16.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                fontWeight = FontWeight.SemiBold,
             )
         }
 
         Spacer(Modifier.height(12.dp))
         if (status.isNotBlank() && error.isBlank()) {
-            Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status, fontSize = 12.sp, color = c.onBackgroundVariant)
         }
         if (error.isNotBlank()) {
-            Text(error, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+            Text(error, fontSize = 12.sp, color = c.error)
             if (!directEntry) {
-                TextButton(
-                    onClick = { scope.launch { refreshCaptcha() } },
-                    enabled = !loading && !refreshing,
-                ) { Text("刷新验证码") }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "刷新验证码",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.primary,
+                    modifier = Modifier
+                        .clickable(enabled = !loading && !refreshing) {
+                            scope.launch { refreshCaptcha() }
+                        }
+                        .padding(vertical = 4.dp),
+                )
             }
         }
     }
