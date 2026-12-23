@@ -268,7 +268,8 @@ fun AboutScreen(onBack: () -> Unit) {
                             BulletList(
                                 listOf(
                                     "桌面小组件视觉参考拾光课程表",
-                                    "构建于 Jetpack Compose、Material 3、OkHttp",
+                                    "关于页版式与背景动效参考 HuaweiPods（Apache-2.0）",
+                                    "构建于 Jetpack Compose、Miuix、OkHttp",
                                 ),
                             )
                         }

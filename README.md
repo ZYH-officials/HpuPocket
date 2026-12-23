@@ -5,8 +5,8 @@
 [![Release](https://img.shields.io/github/v/release/ZYH-officials/HpuPocket?style=flat&label=release)](https://github.com/ZYH-officials/HpuPocket/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-12%2B-3ddc84?style=flat&logo=android&logoColor=white)](#构建)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?style=flat&logo=kotlin&logoColor=white)](#构建)
-[![Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285f4?style=flat&logo=jetpackcompose&logoColor=white)](#构建)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7f52ff?style=flat&logo=kotlin&logoColor=white)](#构建)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-Miuix-4285f4?style=flat&logo=jetpackcompose&logoColor=white)](#构建)
 
 河南理工大学（HPU）学生的原生课表 App，个人开源项目。
 把教务、实验平台、作业平台分散的网页系统，整理成一个可离线查看的 Android 应用。
@@ -34,7 +34,7 @@
 | 模块 | 说明 |
 |---|---|
 | 课表 | 教务理论课 + 实验平台实验课自动合并，含教室、教师、周次；缓存离线秒开 |
-| 今日 | 当天课程时间轴与「距下节课」倒计时，每分钟自动刷新 |
+| 首页 | 正在上课 / 下节课状态、提醒中心（作业、考试、公告，无提醒时显示闲话）、快捷入口、宿舍电量与一言 |
 | 考试 / 成绩 | 考试安排与倒计时、成绩查询 |
 | 空闲教室 | 按日期、楼栋查询空闲教室 |
 | 宿舍电量 | 微后勤扫码登录，查看房间余额与近 14 天用电记录（只查询，不充值） |
@@ -55,7 +55,7 @@
 ## 构建
 
 - Android Studio（或 JDK 17+）打开本目录，`./gradlew assembleRelease`
-- minSdk 31，targetSdk 37；UI 为 Jetpack Compose + Material 3 Expressive（material3 1.5.0-rc01）
+- minSdk 31，targetSdk 37；UI 为 Jetpack Compose + Miuix 0.9.5（HyperOS 风格）
 - 仓库不含签名密钥：根目录放一份 `keystore.properties`（storeFile/storePassword/keyAlias/keyPassword，已 gitignore）即用正式签名；没有则自动退回 debug 签名，克隆即可编译
 - 正式签名与 debug 签名互不兼容，更换签名需卸载重装
 
@@ -84,7 +84,9 @@ app/src/main/java/com/hpu/timetable/
 ## 致谢
 
 - 协议与架构思路参考 [ZZUPocket](https://github.com/3beuml/ZZUPocket)（MIT）
-- 首页短句来自 [一言](https://hitokoto.cn)
+- 界面组件来自 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）
+- 关于页版式与背景动效参考 [HuaweiPods](https://github.com/Nshpiter/HuaweiPods)（Apache-2.0）
+- 一言短句来自 [一言](https://hitokoto.cn)
 
 ## 许可证
 
