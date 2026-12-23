@@ -8,13 +8,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,9 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hpu.timetable.data.auth.PersistCookieJar
+import com.hpu.timetable.ui.MiuixPageScaffold
 import kotlinx.coroutines.delay
 
 /** 实验平台首页 */
@@ -86,15 +81,12 @@ fun LabImportScreen(onDone: (String?) -> Unit, onCancel: () -> Unit) {
         onDone(null)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Text(
-            status,
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-        )
-        TextButton(onClick = onCancel) { Text("取消") }
-        Box(Modifier.fillMaxSize()) {
+    MiuixPageScaffold(
+        title = "实验课表导入",
+        subtitle = status,
+        onBack = onCancel,
+    ) { padding, _ ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { c ->

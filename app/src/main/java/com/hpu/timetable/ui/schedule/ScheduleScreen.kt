@@ -1,17 +1,22 @@
-
 package com.hpu.timetable.ui.schedule
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,23 +24,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.SmallFloatingActionButton
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,29 +43,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.CourseInstance
 import com.hpu.timetable.data.TimetableRepository
+import com.hpu.timetable.ui.MiuixAlertDialog
+import com.materialkolor.blend.Blend
+import com.materialkolor.hct.Hct
+import com.materialkolor.utils.ColorUtils
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 private val DAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val BIG_TIMES = listOf("08:00", "10:00", "14:30", "16:30", "19:00")
 private val BIG_ENDS = listOf("09:40", "11:40", "16:10", "18:10", "20:40")
-private val TIME_COL_W = 32.dp
+private val TIME_COL_W = 36.dp
 private val HEADER_H = 22.dp
 private const val TOTAL_WEEKS = 20
+private val SHEET_PEEK = 120.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleScreen(instances: List<CourseInstance>) {
+fun ScheduleScreen(
+    instances: List<CourseInstance>,
+) {
     var today by remember { mutableStateOf(LocalDate.now()) }
     // 整点分钟对齐刷新：页面挂着跨天时，日期/周次也要跟着走
     LaunchedEffect(Unit) {
@@ -77,6 +93,7 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
     val currentWeek = remember(today) { TimetableRepository.currentWeek(today) }
     val todayDay = today.dayOfWeek.value
     val scope = rememberCoroutineScope()
+    val c = MiuixTheme.colorScheme
 
     val pagerState = rememberPagerState(
         initialPage = (currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1),
@@ -88,37 +105,14 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
         instances.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
     }
 
-    BottomSheetScaffold(
-        sheetContent = {
-            TodayOverview(
-                items = todayItems,
-                dayLabel = DAY_LABELS[todayDay - 1],
-                weekItems = instances.filter { it.week == currentWeek },
-                todayDay = todayDay,
-            )
-        },
-        sheetPeekHeight = 104.dp,
-        sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        sheetShadowElevation = 12.dp,
-        sheetDragHandle = {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)),
-                )
-            }
-        },
-    ) { innerPadding ->
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .statusBarsPadding()
-            .padding(horizontal = 6.dp),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(bottom = SHEET_PEEK)
+                .padding(horizontal = 6.dp),
+        ) {
             WeekHeader(
                 week = week,
                 isCurrent = week == currentWeek,
@@ -136,146 +130,233 @@ fun ScheduleScreen(instances: List<CourseInstance>) {
                             DAY_LABELS[d - 1],
                             fontSize = 11.sp,
                             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isToday) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isToday) c.primary else c.onBackgroundVariant,
                         )
                     }
                 }
             }
 
-            Box(Modifier.fillMaxWidth().weight(0.84f)) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1,
-            ) { page ->
-                val pageWeek = page + 1
-                val byCell = remember(pageWeek) {
-                    instances.filter { it.week == pageWeek }.groupBy { it.day to it.big }
-                }
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val rowH = maxHeight / 5f
-                    val colW = (maxWidth - TIME_COL_W) / 7f
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    val pageWeek = page + 1
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val rowH = maxHeight / 5f
+                        val colW = (maxWidth - TIME_COL_W) / 7f
 
-                    // 今日列底色
-                    if (pageWeek == currentWeek) {
-                        Box(
-                            Modifier
-                                .offset(x = TIME_COL_W + colW * (todayDay - 1).toFloat())
-                                .width(colW)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)),
-                        )
-                    }
-
-                    // 行分割线
-                    for (b in 1 until 5) {
-                        Box(
-                            Modifier
-                                .offset(y = rowH * b.toFloat())
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                        )
-                    }
-
-                    // 时间标签
-                    for (b in 1..5) {
-                        Box(
-                            Modifier
-                                .width(TIME_COL_W)
-                                .offset(y = rowH * (b - 1).toFloat() + 3.dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) {
-                            Text(
-                                BIG_TIMES[b - 1],
-                                fontSize = 8.sp,
-                                lineHeight = 9.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        // 今日列底色
+                        if (pageWeek == currentWeek) {
+                            Box(
+                                Modifier
+                                    .offset(x = TIME_COL_W + colW * (todayDay - 1).toFloat())
+                                    .width(colW)
+                                    .fillMaxHeight()
+                                    .background(c.primary.copy(alpha = 0.06f)),
                             )
                         }
-                    }
 
-                    // 课程块：普通课占满大节整行；跨大节的课上下各错开半行
-                    instances.filter { it.week == pageWeek }.forEach { item ->
-                        val col = (item.day - 1).coerceIn(0, 6)
-                        val cross = item.span > 1
-                        val top = if (cross) {
-                            rowH * (item.big - 1).toFloat() + rowH * 0.5f
-                        } else {
-                            rowH * (item.big - 1).toFloat()
+                        // 行分割线
+                        for (b in 1 until 5) {
+                            Box(
+                                Modifier
+                                    .offset(y = rowH * b.toFloat())
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(c.dividerLine.copy(alpha = 0.35f)),
+                            )
                         }
-                        val height = if (cross) {
-                            rowH * (item.span.toFloat() - 0.5f)
-                        } else {
-                            rowH
+
+                        // 时间标签
+                        for (b in 1..5) {
+                            Box(
+                                Modifier
+                                    .width(TIME_COL_W)
+                                    .offset(y = rowH * (b - 1).toFloat() + 3.dp),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                Text(
+                                    BIG_TIMES[b - 1],
+                                    fontSize = 10.sp,
+                                    lineHeight = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    color = c.onBackgroundVariant.copy(alpha = 0.6f),
+                                )
+                            }
                         }
-                        Box(
-                            Modifier
-                                .offset(x = TIME_COL_W + colW * col.toFloat(), y = top)
-                                .width(colW)
-                                .height(height)
-                                .padding(horizontal = 0.5.dp, vertical = 1.dp),
-                        ) {
-                            CourseCard(item, Modifier.fillMaxSize()) { selected = item }
+
+                        // 课程块：普通课占满大节整行；跨大节的课上下各错开半行
+                        instances.filter { it.week == pageWeek }.forEach { item ->
+                            val col = (item.day - 1).coerceIn(0, 6)
+                            val cross = item.span > 1
+                            val top = if (cross) {
+                                rowH * (item.big - 1).toFloat() + rowH * 0.5f
+                            } else {
+                                rowH * (item.big - 1).toFloat()
+                            }
+                            val height = if (cross) {
+                                rowH * (item.span.toFloat() - 0.5f)
+                            } else {
+                                rowH
+                            }
+                            Box(
+                                Modifier
+                                    .offset(x = TIME_COL_W + colW * col.toFloat(), y = top)
+                                    .width(colW)
+                                    .height(height)
+                                    .padding(horizontal = 0.5.dp, vertical = 1.dp),
+                            ) {
+                                CourseCard(item, Modifier.fillMaxSize()) { selected = item }
+                            }
                         }
                     }
                 }
-            }
-            // 只有当前日期落在学期内时才提供「回到本周」
-            if (currentWeek in 1..TOTAL_WEEKS && week != currentWeek) {
-                SmallFloatingActionButton(
-                    onClick = {
-                        scope.launch {
-                            pagerState.animateScrollToPage((currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1))
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 14.dp),
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text("今", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                // 只有当前日期落在学期内时才提供「回到本周」
+                if (currentWeek in 1..TOTAL_WEEKS && week != currentWeek) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(c.primary)
+                            .clickable {
+                                scope.launch {
+                                    pagerState.animateScrollToPage((currentWeek - 1).coerceIn(0, TOTAL_WEEKS - 1))
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("今", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
+                    }
                 }
             }
-            }
-            Spacer(Modifier.weight(0.10f))
+        }
+        ScheduleSheet(
+            peekHeight = SHEET_PEEK,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            TodayOverview(
+                items = todayItems,
+                dayLabel = DAY_LABELS[todayDay - 1],
+                weekItems = instances.filter { it.week == currentWeek },
+                todayDay = todayDay,
+            )
         }
     }
 
     selected?.let { item ->
-        CourseDetailDialog(item = item, all = instances, onDismiss = { selected = null })
+        CourseDetailDialog(
+            item = item,
+            all = instances,
+            onDismiss = { selected = null },
+        )
     }
 }
 
+/** 课表底部常驻抽屉：默认露出 peek 高度，拖动或点把手滑到顶展开（Miuix 风格） */
 @Composable
-private fun CourseDetailDialog(item: CourseInstance, all: List<CourseInstance>, onDismiss: () -> Unit) {
+private fun ScheduleSheet(
+    peekHeight: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val progress = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableIntStateOf(0) }
+    val maxOffset = (sheetHeightPx - with(density) { peekHeight.roundToPx() }).coerceAtLeast(0)
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { sheetHeightPx = it.height }
+            .offset { IntOffset(0, ((1f - progress.value) * maxOffset).roundToInt()) }
+            .shadow(8.dp, shape)
+            .clip(shape)
+            .background(c.surfaceContainer)
+            .pointerInput(maxOffset) {
+                if (maxOffset <= 0) return@pointerInput
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val next = (progress.value - dragAmount / maxOffset).coerceIn(0f, 1f)
+                        scope.launch { progress.snapTo(next) }
+                    },
+                    onDragEnd = { scope.launch { settleSheet(progress) } },
+                    onDragCancel = { scope.launch { settleSheet(progress) } },
+                )
+            },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        scope.launch {
+                            progress.animateTo(
+                                targetValue = if (progress.value > 0.5f) 0f else 1f,
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(c.onSurfaceVariantSummary.copy(alpha = 0.25f)),
+                )
+            }
+            content()
+        }
+    }
+}
+
+private suspend fun settleSheet(progress: Animatable<Float, AnimationVector1D>) {
+    val target = if (progress.value > 0.3f) 1f else 0f
+    progress.animateTo(target, spring(dampingRatio = 0.85f, stiffness = 380f))
+}
+
+@Composable
+private fun CourseDetailDialog(
+    item: CourseInstance,
+    all: List<CourseInstance>,
+    onDismiss: () -> Unit,
+) {
     val weeks = remember(item) {
         all.filter {
             it.course == item.course && it.day == item.day && it.big == item.big && it.room == item.room
         }.map { it.week }.distinct().sorted()
     }
-    AlertDialog(
+    MiuixAlertDialog(
+        show = true,
+        title = item.course,
+        confirmText = "关闭",
+        onConfirm = onDismiss,
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-        title = { Text(item.course, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column {
-                DetailRow("教师", item.teacher.ifBlank { "未填写" })
-                DetailRow("地点", item.room.ifBlank { "地点待定" })
-                DetailRow(
-                    "时间",
-                    "周" + DAY_LABELS[item.day - 1] + " " + bigRangeText(item),
-                )
-                DetailRow("周次", compressWeeks(weeks))
-                if (item.exp.isNotBlank()) DetailRow("实验", item.exp)
-            }
-        },
-        shape = RoundedCornerShape(20.dp),
-    )
+        dismissText = null,
+    ) {
+        DetailRow("教师", item.teacher.ifBlank { "未填写" })
+        DetailRow("地点", item.room.ifBlank { "地点待定" })
+        DetailRow(
+            "时间",
+            "周" + DAY_LABELS[item.day - 1] + " " + bigRangeText(item),
+        )
+        DetailRow("周次", compressWeeks(weeks))
+        if (item.exp.isNotBlank()) DetailRow("实验", item.exp)
+    }
 }
 
 @Composable
@@ -284,10 +365,15 @@ private fun DetailRow(label: String, value: String) {
         Text(
             label,
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.width(44.dp),
         )
-        Text(value, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -310,7 +396,6 @@ private fun compressWeeks(weeks: List<Int>): String {
     return "第 $text 周"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodayOverview(
     items: List<CourseInstance>,
@@ -318,6 +403,7 @@ private fun TodayOverview(
     weekItems: List<CourseInstance>,
     todayDay: Int,
 ) {
+    val c = MiuixTheme.colorScheme
     // 每分钟对齐刷新：距下节课倒计时、已上节数、进行中状态都跟真实时间走，
     // 不再依赖切页触发重组（之前 remember 一次就冻住了）
     var now by remember { mutableStateOf(LocalTime.now()) }
@@ -357,22 +443,22 @@ private fun TodayOverview(
     Column(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 18.dp),
+            .padding(bottom = 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "今天 · 周" + dayLabel,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
+                color = c.onSurface,
             )
             Spacer(Modifier.weight(1f))
             if (total > 0) {
                 Text(
                     total.toString() + " 节课 · 已上 " + done + " 节",
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = c.onSurfaceVariantSummary,
                 )
             }
         }
@@ -381,17 +467,16 @@ private fun TodayOverview(
             headline,
             fontSize = 13.sp,
             lineHeight = 20.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = c.onSurfaceVariantSummary,
         )
         if (items.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            FlowRow(
-                Modifier.fillMaxWidth(),
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items.forEach { c ->
-                    val i = (c.big - 1).coerceIn(0, 4)
+                items.forEach { course ->
+                    val i = (course.big - 1).coerceIn(0, 4)
                     val state = when {
                         ends[i] <= now -> "已上"
                         starts[i] <= now -> "进行中"
@@ -401,16 +486,15 @@ private fun TodayOverview(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(
-                                if (state == "进行中") MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                if (state == "进行中") c.primary.copy(alpha = 0.14f)
+                                else c.surfaceContainerHigh
                             )
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            "第" + c.big + "节 " + state,
+                            "第" + course.big + "节 " + state,
                             fontSize = 10.sp,
-                            color = if (state == "进行中") MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (state == "进行中") c.primary else c.onSurfaceVariantSummary,
                         )
                     }
                 }
@@ -422,20 +506,20 @@ private fun TodayOverview(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                .background(c.dividerLine.copy(alpha = 0.3f)),
         )
         Spacer(Modifier.height(14.dp))
 
         val weekTotal = weekItems.size
-        val weekDone = weekItems.count { c ->
-            c.day < todayDay || (c.day == todayDay && ends[(c.big - 1).coerceIn(0, 4)] <= now)
+        val weekDone = weekItems.count { item ->
+            item.day < todayDay || (item.day == todayDay && ends[(item.big - 1).coerceIn(0, 4)] <= now)
         }
-        Text("本周概览", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("本周概览", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
             "共 " + weekTotal + " 节 · 已上 " + weekDone + " 节 · 还剩 " + (weekTotal - weekDone) + " 节",
             fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = c.onSurfaceVariantSummary,
         )
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -447,8 +531,8 @@ private fun TodayOverview(
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (isTodayCol) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            if (isTodayCol) c.primary.copy(alpha = 0.1f)
+                            else c.surfaceContainerHigh
                         )
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -456,16 +540,14 @@ private fun TodayOverview(
                     Text(
                         DAY_LABELS[d - 1],
                         fontSize = 10.sp,
-                        color = if (isTodayCol) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isTodayCol) c.primary else c.onSurfaceVariantSummary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
                         if (count == 0) "·" else count.toString(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isTodayCol) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
+                        color = if (isTodayCol) c.primary else c.onSurface,
                     )
                 }
             }
@@ -480,37 +562,56 @@ private fun WeekHeader(
     dateRange: String,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-
 ) {
+    val c = MiuixTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(
-            onClick = onPrev,
-            enabled = week > 1,
-            modifier = Modifier.width(48.dp).height(48.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-        ) { Text("‹", fontSize = 20.sp) }
+        Box(
+            Modifier
+                .width(48.dp)
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = week > 1, onClick = onPrev),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "‹",
+                fontSize = 20.sp,
+                color = if (week > 1) c.primary else c.disabledOnSurface,
+            )
+        }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            // transitionSpec 的 lambda 不是 Composable 上下文，规格要在外面取好
-            val weekEnter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            val weekExit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             AnimatedContent(
                 targetState = week,
-                transitionSpec = { fadeIn(weekEnter) togetherWith fadeOut(weekExit) },
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                 label = "week",
             ) { w ->
-                Text("第 $w 周", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                Text(
+                    "第 $w 周",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 18.sp,
+                    color = c.onBackground,
+                )
             }
-            Text(dateRange, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 12.sp)
+            Text(dateRange, fontSize = 10.sp, color = c.onBackgroundVariant, lineHeight = 12.sp)
         }
-        TextButton(
-            onClick = onNext,
-            enabled = week < TOTAL_WEEKS,
-            modifier = Modifier.width(48.dp).height(48.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-        ) { Text("›", fontSize = 20.sp) }
+        Box(
+            Modifier
+                .width(48.dp)
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = week < TOTAL_WEEKS, onClick = onNext),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "›",
+                fontSize = 20.sp,
+                color = if (week < TOTAL_WEEKS) c.primary else c.disabledOnSurface,
+            )
+        }
     }
 }
 
@@ -522,35 +623,6 @@ private fun bigRangeText(item: CourseInstance): String =
     } else {
         "第 " + item.big + " 大节  " + BIG_TIMES[item.big - 1] + "-" + BIG_ENDS[item.big - 1]
     }
-
-@Composable
-private fun Cell(
-    items: List<CourseInstance>,
-    isToday: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: (CourseInstance) -> Unit,
-) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
-            .padding(1.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .then(
-                if (isToday) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
-                else Modifier
-            )
-            .padding(1.5.dp),
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            val list = items.take(2)
-            list.forEachIndexed { idx, item ->
-                CourseCard(item, Modifier.weight(1f)) { onClick(item) }
-                if (idx != list.lastIndex) Spacer(Modifier.height(2.dp))
-            }
-        }
-    }
-}
 
 @Composable
 private fun CourseCard(item: CourseInstance, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -577,9 +649,9 @@ private fun CourseCard(item: CourseInstance, modifier: Modifier = Modifier, onCl
             Text(
                 (if (item.span > 1) "第" + item.big + "-" + (item.big + item.span - 1) + "节\n" else "") +
                     roomLabel(item.room),
-                fontSize = 9.sp,
-                lineHeight = 10.5.sp,
-                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 10.sp,
+                lineHeight = 11.5.sp,
+                color = Color.White,
                 textAlign = TextAlign.Center,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -603,20 +675,45 @@ private fun roomLabel(room: String): String {
     return noPrefix.takeLast(6)
 }
 
-/** 按课程类型分配固定色板，比按名字 hash 更协调 */
+/** 按课程类型分配固定色板，比按名字 hash 更协调。色值须与白字保持 ≥4.5:1（设计规范 §4.4），调整前先验算 */
 private val FALLBACK_COLORS = listOf(
-    Color(0xFF6A7BC0), Color(0xFF4C9BB5), Color(0xFF7A9E4E),
-    Color(0xFFC08A4A), Color(0xFFB3668A), Color(0xFF5D8FA8),
+    Color(0xFF6372B3), Color(0xFF3E7E93), Color(0xFF627E3E),
+    Color(0xFF986D3A), Color(0xFFA75F81), Color(0xFF507B90),
 )
 
-internal fun courseColor(name: String): Color = when {
+/**
+ * 课程格子的实际用色：固定色板向主题主色和谐化，再压暗到白字对比度 ≥4.5:1（规范 §4.4）。
+ * 只调色相偏移，课程之间的区分度仍然保留。
+ */
+@Composable
+internal fun courseColor(name: String): Color =
+    tuneForWhiteText(baseCourseColor(name), MiuixTheme.colorScheme.primary)
+
+private fun tuneForWhiteText(base: Color, primary: Color): Color {
+    var argb = Blend.harmonize(base.toArgb(), primary.toArgb())
+    var guard = 0
+    while (contrastRatio(argb, Color.White.toArgb()) < 4.5 && guard < 24) {
+        val hct = Hct.fromInt(argb)
+        argb = hct.withTone((hct.tone / 1.06).coerceAtLeast(0.0)).toInt()
+        guard++
+    }
+    return Color(argb)
+}
+
+private fun contrastRatio(a: Int, b: Int): Double {
+    val la = ColorUtils.calculateLuminance(a)
+    val lb = ColorUtils.calculateLuminance(b)
+    return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+}
+
+internal fun baseCourseColor(name: String): Color = when {
     name.contains("高等数学") || name.contains("数学") -> Color(0xFF5A6AC4)
-    name.contains("线性") -> Color(0xFF3F8FB8)
-    name.contains("外语") || name.contains("英语") -> Color(0xFFC98A45)
-    name.contains("思想政治") || name.contains("思想道德") || name.contains("形势") -> Color(0xFF3E9E7E)
-    name.contains("体育") -> Color(0xFF2E9B8F)
+    name.contains("线性") -> Color(0xFF377DA1)
+    name.contains("外语") || name.contains("英语") -> Color(0xFF9C6B35)
+    name.contains("思想政治") || name.contains("思想道德") || name.contains("形势") -> Color(0xFF338369)
+    name.contains("体育") -> Color(0xFF278379)
     name.contains("心理") -> Color(0xFF7B62B0)
-    name.contains("职业生涯") || name.contains("就业") -> Color(0xFFBB6E52)
+    name.contains("职业生涯") || name.contains("就业") -> Color(0xFFA9644A)
     name.contains("计算思维") -> Color(0xFF3F76B8)
     name.contains("人工智能") -> Color(0xFFA85A88)
     name.contains("实验") -> Color(0xFF626D9E)

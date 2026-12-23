@@ -147,7 +147,11 @@ object TimetableRepository {
     }
 
     /** 教务 + 实验平台合并，并补实验课地点 */
-    fun mergeLab(context: Context, base: List<CourseInstance>): List<CourseInstance> {
+    /** 教务课表 + 实验课，所有入口统一走这里 */
+    fun mergeLab(context: Context, base: List<CourseInstance>): List<CourseInstance> =
+        mergeWithLab(context, base)
+
+    private fun mergeWithLab(context: Context, base: List<CourseInstance>): List<CourseInstance> {
         if (labSemesterState(context) == LabSemester.STALE) {
             com.hpu.timetable.AppLog.d(
                 "HPU_LAB",

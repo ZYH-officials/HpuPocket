@@ -2,63 +2,106 @@ package com.hpu.timetable.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ButtonGroup
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.R
 import com.hpu.timetable.data.CourseInstance
+import com.hpu.timetable.data.ExamItem
 import com.hpu.timetable.data.Notice
+import com.hpu.timetable.data.Settings
+import com.hpu.timetable.data.TimetableRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import top.yukonga.miuix.kmp.basic.Badge
+import top.yukonga.miuix.kmp.basic.BadgedBox
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Battery
+import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.NotificationReminders
+import top.yukonga.miuix.kmp.icon.symbol.PaperTexture
+import top.yukonga.miuix.kmp.icon.symbol.QuotationMarks
+import top.yukonga.miuix.kmp.icon.symbol.Schedule
+import top.yukonga.miuix.kmp.icon.symbol.Smile
+import top.yukonga.miuix.kmp.icon.symbol.Speaker
+import top.yukonga.miuix.kmp.icon.symbol.Starred
+import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.concurrent.TimeUnit
 
 private val DAY_CN = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val BIG_TIME = listOf("08:00", "10:00", "14:30", "16:30", "19:00")
 private val BIG_END = listOf("09:40", "11:40", "16:10", "18:10", "20:40")
+
+/** 没有提醒时轮换的闲话 */
+private val IDLE_LINES = listOf(
+    "作业都交了，也没有要准备的考试，给自己放个小假。",
+    "提醒箱是空的，说明事情都安排得不错。",
+    "今天没有要操心的事，去操场走两圈吧。",
+    "没有待办的一天，适合早点睡。",
+    "一切正常，把时间花在喜欢的事上吧。",
+)
+
+private data class NowCardData(
+    val tag: String,
+    val title: String,
+    val detail: String,
+    val foot: String,
+    val highlight: Boolean,
+)
 
 @Composable
 fun HomeScreen(
@@ -67,11 +110,7 @@ fun HomeScreen(
     currentWeek: Int,
     onOpenSchedule: () -> Unit,
     onOpenProfile: () -> Unit,
-    quote: Quote? = null,
-    onRefreshQuote: () -> Unit = {},
-    exams: List<com.hpu.timetable.data.ExamItem> = emptyList(),
-    onReloadExams: () -> Unit = {},
-    onPasteExams: (String) -> Unit = {},
+    exams: List<ExamItem> = emptyList(),
     onOpenExams: () -> Unit = {},
     onOpenScores: () -> Unit = {},
     onOpenRooms: () -> Unit = {},
@@ -86,7 +125,11 @@ fun HomeScreen(
     notice: Notice? = null,
     noticeUnread: Boolean = false,
     onOpenNotice: () -> Unit = {},
+    quote: Quote? = null,
+    onRefreshQuote: () -> Unit = {},
 ) {
+    val c = MiuixTheme.colorScheme
+    val ctx = LocalContext.current
     var minuteTick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -100,422 +143,533 @@ fun HomeScreen(
     val todayCourses = courses.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
     val currentCourse = todayCourses.firstOrNull { courseStart(it) <= now && courseEnd(it) > now }
     val nextCourse = todayCourses.firstOrNull { courseStart(it) > now }
+    val whqSummary = remember(ctx) { Settings.whqSummary(ctx) }
+    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                greeting() + "，" + name.ifBlank { "同学" },
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+    // 正在上/下节课：没课或已上完时预览明天第一节课
+    val tomorrow = today.plusDays(1)
+    val tomorrowWeek = remember(today) { TimetableRepository.currentWeek(tomorrow) }
+    val tomorrowFirst = remember(today, courses) {
+        courses.filter { it.week == tomorrowWeek && it.day == tomorrow.dayOfWeek.value }
+            .sortedBy { it.big }
+            .firstOrNull()
+    }
+    val nowCard: NowCardData = when {
+        currentCourse != null -> NowCardData(
+            tag = "正在上课",
+            title = currentCourse.course,
+            detail = listOf(currentCourse.room.ifBlank { "地点待定" }, courseTimeText(currentCourse))
+                .joinToString(" · "),
+            foot = nextCourse?.let {
+                "下节 " + it.course + " " + BIG_TIME[(it.big - 1).coerceIn(0, 4)]
+            } ?: "今天没有下节课了",
+            highlight = true,
+        )
+        nextCourse != null -> {
+            val mins = Duration.between(now, courseStart(nextCourse)).toMinutes()
+            NowCardData(
+                tag = "下节课",
+                title = nextCourse.course,
+                detail = listOf(nextCourse.room.ifBlank { "地点待定" }, courseTimeText(nextCourse))
+                    .joinToString(" · "),
+                foot = if (mins <= 0) "马上开始" else "还有 " + mins + " 分钟",
+                highlight = false,
             )
-            if (notice != null) {
-                IconButton(onClick = onOpenNotice) {
-                    BadgedBox(
-                        badge = {
-                            if (noticeUnread) Badge(containerColor = MaterialTheme.colorScheme.error)
-                        },
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_campaign),
-                            contentDescription = "公告",
-                            tint = if (noticeUnread) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        }
+        else -> {
+            val doneAll = todayCourses.isNotEmpty()
+            val tomorrowText = tomorrowFirst?.let {
+                "明天 " + BIG_TIME[(it.big - 1).coerceIn(0, 4)] + " · " +
+                    it.room.ifBlank { "地点待定" }
+            }
+            when {
+                tomorrowFirst != null -> NowCardData(
+                    tag = if (doneAll) "今天已上完" else "今天没课",
+                    title = tomorrowFirst.course,
+                    detail = tomorrowText.orEmpty(),
+                    foot = if (doneAll) "今天的课全上完了" else "今天没有课，放松一下",
+                    highlight = false,
+                )
+                doneAll -> NowCardData(
+                    tag = "今天已上完",
+                    title = "明天也没课",
+                    detail = "好好休息一下",
+                    foot = "",
+                    highlight = false,
+                )
+                else -> NowCardData(
+                    tag = "今天没课",
+                    title = "这两天都没课",
+                    detail = "好好休息，或者去图书馆转转",
+                    foot = "",
+                    highlight = false,
+                )
+            }
+        }
+    }
+
+    // 提醒中心：只列真正需要处理的提醒；没有就显示闲话
+    val nearestExam = exams.filter { it.isScheduled }.mapNotNull { e ->
+        val d = runCatching {
+            java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(e.date))
+        }.getOrNull()
+        if (d != null && d >= 0) e to d else null
+    }.minByOrNull { it.second }
+    val hwAlerts = hwPending != null && hwPending > 0
+    val reminderCount = (if (hwAlerts) 1 else 0) + (if (nearestExam != null) 1 else 0) +
+        (if (notice != null && noticeUnread) 1 else 0)
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                title = "河理课表",
+                largeTitle = greeting() + "，" + name.ifBlank { "同学" },
+                subtitle = "第 " + currentWeek + " 周 · " + DAY_CN[todayDay - 1] + " · " +
+                    today.monthValue + " 月 " + today.dayOfMonth + " 日",
+                scrollBehavior = scrollBehavior,
+                actions = {
+                    IconButton(onClick = onRefreshHomework, enabled = !hwRefreshing) {
+                        if (hwRefreshing) {
+                            CircularProgressIndicator(Modifier.size(20.dp), size = 20.dp)
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "刷新作业",
+                                tint = c.onSurfaceVariantSummary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    if (notice != null) {
+                        IconButton(onClick = onOpenNotice) {
+                            BadgedBox(
+                                badge = {
+                                    if (noticeUnread) Badge(containerColor = c.error)
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_campaign),
+                                    contentDescription = "公告",
+                                    tint = if (noticeUnread) c.primary else c.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .overScrollVertical()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 4.dp,
+                bottom = padding.calculateBottomPadding() + 24.dp,
+                start = 12.dp,
+                end = 12.dp,
+            ),
+        ) {
+            item(key = "top") {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NowCard(
+                        data = nowCard,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    ReminderCenterCard(
+                        reminderCount = reminderCount,
+                        hwAlerts = hwAlerts,
+                        hwPending = hwPending ?: 0,
+                        onOpenHomework = onOpenHomework,
+                        nearestExam = nearestExam,
+                        onOpenExams = onOpenExams,
+                        notice = notice,
+                        noticeUnread = noticeUnread,
+                        onOpenNotice = onOpenNotice,
+                        idleLine = IDLE_LINES[today.dayOfYear % IDLE_LINES.size],
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+
+            item(key = "quick") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickCard("考试", MiuixIcons.Symbol.PaperTexture, onOpenExams, Modifier.weight(1f))
+                        QuickCard("成绩", MiuixIcons.Symbol.Starred, onOpenScores, Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickCard("作业", MiuixIcons.Symbol.Tasks, onOpenHomework, Modifier.weight(1f))
+                        QuickCard("空闲教室", MiuixIcons.Symbol.Book, onOpenRooms, Modifier.weight(1f))
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "第 " + currentWeek + " 周 · " + DAY_CN[todayDay - 1] + " · " + today.monthValue + " 月 " + today.dayOfMonth + " 日",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
-        // 距考试 ≤10 天时显示倒计时
-        val upcoming = exams.filter { it.isScheduled }.mapNotNull { e ->
-            val d = runCatching {
-                java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), java.time.LocalDate.parse(e.date))
-            }.getOrNull()
-            if (d != null && d in 0..10) e to d else null
-        }.minByOrNull { it.second }
-        if (upcoming != null) {
-            Spacer(Modifier.height(14.dp))
-            CountdownBanner(upcoming.first, upcoming.second)
-        }
-
-        // 作业未完成提示：没配置平台不显示；统计结果是 0 也不显示
-        if (hwConfigured && (hwPending == null || hwPending > 0)) {
-            Spacer(Modifier.height(12.dp))
-            HwPendingCard(hwPending, hwRefreshing, onRefreshHomework, onOpenHomework)
-        }
-
-        Spacer(Modifier.height(22.dp))
-        // 今日课程：按当前时间标出正在上课和下一节，分钟变化时自动刷新。
-        Text("今天", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(10.dp))
-        if (todayCourses.isEmpty()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(vertical = 28.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("今天没课", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                    todayCourses.forEachIndexed { i, c ->
-                        val status = when {
-                            c == currentCourse -> "进行中"
-                            c == nextCourse -> "下一节"
-                            courseEnd(c) <= now -> "已结束"
-                            else -> ""
-                        }
+            item(key = "electricity") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    insideMargin = PaddingValues(0.dp),
+                    onClick = onOpenElectricity,
+                ) {
                     Row(
-                        Modifier.fillMaxWidth()
-                            .background(
-                                if (c == currentCourse) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                else Color.Transparent,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier.width(3.dp).height(30.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(courseColor(c.course)),
-                        )
+                        TintedIcon(MiuixIcons.Symbol.Battery, size = 42.dp, iconSize = 22.dp, tint = c.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                c.course,
-                                fontSize = 14.sp,
-                                fontWeight = if (c == currentCourse) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (c == currentCourse) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface,
+                                "宿舍电量",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.onSurface,
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                listOfNotNull(
-                                    c.room.ifBlank { null },
-                                    c.teacher.ifBlank { null },
-                                ).joinToString(" · "),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            if (status.isNotBlank()) {
-                                Text(
-                                    status,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (c == currentCourse) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                BIG_TIME[(c.big - 1).coerceIn(0, 4)],
+                                whqSummary.ifBlank { "查看电费余额与用电记录" },
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = c.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Text("›", fontSize = 18.sp, color = c.onSurfaceVariantSummary)
                     }
-                    if (i != todayCourses.lastIndex) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(start = 31.dp).height(0.6.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                }
+            }
+
+            item(key = "quote") {
+                Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TintedIcon(MiuixIcons.Symbol.QuotationMarks, size = 28.dp, iconSize = 16.dp, tint = c.primary)
+                            Spacer(Modifier.width(6.dp))
+                            Text("一言", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.onSurface)
+                            Spacer(Modifier.weight(1f))
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "换一句",
+                                tint = c.onSurfaceVariantSummary,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onRefreshQuote)
+                                    .padding(7.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            quote?.text ?: "正在加载…",
+                            fontSize = 16.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.onSurface,
                         )
+                        val source = quoteSource(quote)
+                        if (source.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "—— " + source,
+                                fontSize = 11.sp,
+                                color = c.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(22.dp))
-        Text("快捷入口", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(10.dp))
-        // MD3E 按钮组：按下时该项弹性扩张、邻项压缩；放不下时自动收进溢出菜单
-        ButtonGroup(
-            overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            clickableItem(onClick = onOpenExams, label = "考试", weight = 1f)
-            clickableItem(onClick = onOpenScores, label = "成绩", weight = 1f)
-        }
-        Spacer(Modifier.height(10.dp))
-        ButtonGroup(
-            overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            clickableItem(onClick = onOpenRooms, label = "空闲教室", weight = 1f)
-            clickableItem(onClick = onOpenHomework, label = "作业", weight = 1f)
-            clickableItem(onClick = onOpenElectricity, label = "宿舍电量", weight = 1f)
-        }
-
-        Spacer(Modifier.height(22.dp))
-        Text("一言", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(10.dp))
-        QuoteCard(quote, onRefreshQuote)
-
-        Spacer(Modifier.height(30.dp))
     }
 }
 
+/** 圆角方形浅色底 + 主题色图标 */
 @Composable
-private fun ExamCard(
-    exams: List<com.hpu.timetable.data.ExamItem>,
-    onReload: () -> Unit,
-    onPaste: (String) -> Unit,
+private fun TintedIcon(
+    symbol: VariableSymbol,
+    size: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    tint: Color,
+    background: Color = tint.copy(alpha = 0.12f),
 ) {
-    var pasting by remember { mutableStateOf(false) }
-    var input by remember { mutableStateOf("") }
-    val scheduled = exams.filter { it.isScheduled }.sortedBy { it.date }
-    val unscheduled = exams.filter { !it.isScheduled }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(background),
+        contentAlignment = Alignment.Center,
     ) {
-        if (exams.isEmpty()) {
+        Icon(
+            painter = rememberSymbolPainter(symbol),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** 左上大卡：正在上/下节课、或没课/上完后的明天预告 */
+@Composable
+private fun NowCard(data: NowCardData, modifier: Modifier = Modifier) {
+    val c = MiuixTheme.colorScheme
+    val mainColor = if (data.highlight) c.onPrimary else c.onSurface
+    val subColor = if (data.highlight) c.onPrimary.copy(alpha = 0.86f) else c.onSurfaceVariantSummary
+    Card(
+        modifier = modifier,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(
+            color = if (data.highlight) c.primary else c.primary.copy(alpha = 0.10f),
+            contentColor = mainColor,
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "暂无考试安排",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    data.tag,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (data.highlight) c.onPrimary else c.primary,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    "自动",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onReload)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-                Text(
-                    "粘贴",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { input = ""; pasting = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Schedule),
+                    contentDescription = null,
+                    tint = if (data.highlight) c.onPrimary.copy(alpha = 0.8f) else c.primary.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            return@Column
-        }
-        scheduled.take(3).forEachIndexed { i, e ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(e.course, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                    Text(
-                        e.type + " · " + (e.place.ifBlank { "地点待定" }),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        e.date.substringAfterLast("-").trim() + " 日",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(e.timeRange, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val daysLeft = runCatching {
-                        java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), java.time.LocalDate.parse(e.date))
-                    }.getOrNull()
-                    if (daysLeft != null && daysLeft in 0..10) {
-                        Spacer(Modifier.height(3.dp))
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (daysLeft <= 3) MaterialTheme.colorScheme.errorContainer
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                )
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                if (daysLeft == 0L) "今天考试" else "还有 " + daysLeft + " 天",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (daysLeft <= 3) MaterialTheme.colorScheme.onErrorContainer
-                                else MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
-            if (i != scheduled.take(3).lastIndex || unscheduled.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier.fillMaxWidth().height(0.5.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-        if (unscheduled.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
             Text(
-                "另有 " + unscheduled.size + " 门待安排：" + unscheduled.joinToString("、") { it.course },
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                data.title,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = mainColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-
-    if (pasting) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pasting = false },
-            title = { Text("粘贴考试页面 HTML") },
-            text = {
-                Column {
-                    Text(
-                        "浏览器打开「我的考试」→ 右键查看网页源代码 → 全选复制 → 粘到这里",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.material3.OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 6,
-                        label = { Text("HTML") },
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    if (input.isNotBlank()) onPaste(input)
-                    pasting = false
-                }) { Text("解析") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { pasting = false }) { Text("取消") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun CountdownBanner(e: com.hpu.timetable.data.ExamItem, days: Long) {
-    val urgent = days <= 3
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (urgent) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
-                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (days == 0L) "今天" else days.toString(),
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (urgent) MaterialTheme.colorScheme.onErrorContainer
-            else MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            if (days == 0L) "考试" else "天后",
-            fontSize = 11.sp,
-            color = if (urgent) MaterialTheme.colorScheme.onErrorContainer
-            else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                e.course,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                color = if (urgent) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Text(
-                e.type + " · " + e.date.substringAfterLast("-") + " 日 " + e.timeRange,
-                fontSize = 11.sp,
-                color = (if (urgent) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onPrimaryContainer).copy(alpha = 0.75f),
-            )
-        }
-    }
-}
-
-
-/** 首页「还有 N 项作业未完成」卡片：点整张卡进作业页，右侧刷新会查全部已配置平台 */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun HwPendingCard(
-    pending: Int?,
-    refreshing: Boolean,
-    onRefresh: () -> Unit,
-    onOpen: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(7.dp).clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("作业未完成", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            }
             Spacer(Modifier.height(4.dp))
             Text(
-                if (pending == null) "点刷新查看" else "还有 " + pending + " 项没交",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                data.detail,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = subColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (refreshing) {
-            // MD3E 加载指示器：形状之间 morphing 的动画
-            LoadingIndicator(Modifier.size(24.dp))
-        } else {
-            TextButton(onClick = onRefresh) { Text("刷新全部平台", fontSize = 12.sp) }
+            if (data.foot.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    data.foot,
+                    fontSize = 11.sp,
+                    color = subColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
+
+/** 右上大卡：统一提醒中心，只列需要处理的提醒；没有就显示一句闲话 */
+@Composable
+private fun ReminderCenterCard(
+    reminderCount: Int,
+    hwAlerts: Boolean,
+    hwPending: Int,
+    onOpenHomework: () -> Unit,
+    nearestExam: Pair<ExamItem, Long>?,
+    onOpenExams: () -> Unit,
+    notice: Notice?,
+    noticeUnread: Boolean,
+    onOpenNotice: () -> Unit,
+    idleLine: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = MiuixTheme.colorScheme
+    Card(modifier = modifier, insideMargin = PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.NotificationReminders),
+                    contentDescription = null,
+                    tint = c.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    if (reminderCount > 0) "提醒中心 · $reminderCount" else "提醒中心",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.onSurface,
+                )
+            }
+            if (reminderCount == 0) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(c.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Smile),
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("今天没有提醒", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    idleLine,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            } else {
+                Spacer(Modifier.height(2.dp))
+                if (hwAlerts) {
+                    ReminderCenterRow(
+                        icon = MiuixIcons.Symbol.Tasks,
+                        iconTint = c.primary,
+                        label = "作业",
+                        value = "$hwPending 项未交",
+                        valueColor = c.primary,
+                        note = null,
+                        onClick = onOpenHomework,
+                    )
+                }
+                if (nearestExam != null) {
+                    if (hwAlerts) CenterDivider()
+                    val (e, d) = nearestExam
+                    ReminderCenterRow(
+                        icon = MiuixIcons.Symbol.PaperTexture,
+                        iconTint = if (d <= 3) c.error else c.primary,
+                        label = "考试",
+                        value = if (d == 0L) "今天" else "$d 天后",
+                        valueColor = if (d <= 3) c.error else c.onSurface,
+                        note = e.course,
+                        onClick = onOpenExams,
+                    )
+                }
+                if (notice != null && noticeUnread) {
+                    if (hwAlerts || nearestExam != null) CenterDivider()
+                    ReminderCenterRow(
+                        icon = MiuixIcons.Symbol.Speaker,
+                        iconTint = c.primary,
+                        label = "公告",
+                        value = "有新公告",
+                        valueColor = c.primary,
+                        note = notice.title.takeIf { it.isNotBlank() },
+                        onClick = onOpenNotice,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderCenterRow(
+    icon: VariableSymbol,
+    iconTint: Color,
+    label: String,
+    value: String,
+    valueColor: Color,
+    note: String?,
+    onClick: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TintedIcon(icon, size = 30.dp, iconSize = 16.dp, tint = iconTint)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 11.sp, color = c.onSurfaceVariantSummary)
+            Text(
+                value,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!note.isNullOrBlank()) {
+                Text(
+                    note,
+                    fontSize = 10.sp,
+                    color = c.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text("›", fontSize = 15.sp, color = c.onSurfaceVariantSummary)
+    }
+}
+
+@Composable
+private fun CenterDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.5f)),
+    )
+}
+
+/** 2×2 快捷入口中的一格：浅色圆角图标 + 文字 */
+@Composable
+private fun QuickCard(
+    label: String,
+    icon: VariableSymbol,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = MiuixTheme.colorScheme
+    Card(modifier = modifier, insideMargin = PaddingValues(0.dp), onClick = onClick) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            TintedIcon(icon, size = 36.dp, iconSize = 20.dp, tint = c.primary)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private fun courseTimeText(course: CourseInstance): String {
+    val start = BIG_TIME[(course.big - 1).coerceIn(0, 4)]
+    val end = BIG_END[(course.big + course.span - 2).coerceIn(0, BIG_END.lastIndex)]
+    return start + "-" + end
+}
+
+private fun greeting(): String = when (LocalTime.now().hour) {
+    in 5..10 -> "早上好"
+    in 11..13 -> "中午好"
+    in 14..17 -> "下午好"
+    in 18..22 -> "晚上好"
+    else -> "夜深了"
+}
+
+private fun courseStart(course: CourseInstance): LocalTime =
+    LocalTime.parse(BIG_TIME[(course.big - 1).coerceIn(0, BIG_TIME.lastIndex)])
+
+private fun courseEnd(course: CourseInstance): LocalTime =
+    LocalTime.parse(BIG_END[(course.big + course.span - 2).coerceIn(0, BIG_END.lastIndex)])
 
 /** 一条一言：正文 + 出处 + 作者 */
 data class Quote(val text: String, val from: String = "", val who: String = "")
@@ -557,91 +711,13 @@ suspend fun fetchHitokoto(): Quote = withContext(Dispatchers.IO) {
     }.getOrNull() ?: LOCAL_QUOTES.random()
 }
 
-/** 一言卡片：正文 + 出处 */
-@Composable
-private fun QuoteCard(quote: Quote?, onRefresh: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Text(
-                "“",
-                fontSize = 26.sp,
-                lineHeight = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-            )
-            Spacer(Modifier.width(6.dp))
-            val quoteColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            val title = androidx.compose.ui.text.buildAnnotatedString {
-                append(quote?.text ?: "正在加载…")
-                withStyle(
-                    androidx.compose.ui.text.SpanStyle(
-                        color = quoteColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                    )
-                ) { append("”") }
-            }
-            Text(
-                title,
-                fontSize = 15.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.weight(1f).padding(top = 4.dp),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-        val source = buildString {
-            val from = quote?.from.orEmpty()
-            val who = quote?.who.orEmpty()
-            if (from.isNotBlank()) append("《").append(from).append("》")
-            if (who.isNotBlank()) {
-                if (isNotEmpty()) append(" ")
-                append(who)
-            }
-            if (isEmpty()) append("一言")
-        }
-        Text(
-            "—— " + source,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.6f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 18.dp),
-        )
-        Text(
-            "↻",
-            fontSize = 15.sp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-            modifier = Modifier
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .clickable(onClick = onRefresh)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-        )
+private fun quoteSource(quote: Quote?): String {
+    if (quote == null) return ""
+    return buildString {
+        if (quote.from.isNotBlank()) append("《").append(quote.from).append("》")
+        if (quote.who.isNotBlank()) {
+            if (isNotEmpty()) append(" ")
+            append(quote.who)
         }
     }
 }
-
-private fun greeting(): String = when (LocalTime.now().hour) {
-    in 5..10 -> "早上好"
-    in 11..13 -> "中午好"
-    in 14..17 -> "下午好"
-    in 18..22 -> "晚上好"
-    else -> "夜深了"
-}
-
-private fun courseColor(name: String): Color =
-    com.hpu.timetable.ui.schedule.courseColor(name)
-
-private fun courseStart(course: CourseInstance): LocalTime =
-    LocalTime.parse(BIG_TIME[(course.big - 1).coerceIn(0, BIG_TIME.lastIndex)])
-
-private fun courseEnd(course: CourseInstance): LocalTime =
-    LocalTime.parse(BIG_END[(course.big + course.span - 2).coerceIn(0, BIG_END.lastIndex)])

@@ -102,6 +102,12 @@ class WhqClient(context: Context) {
             val o = JSONObject(body)
             val fromData = o.optJSONObject("data")?.optString("status").orEmpty()
             fromData.ifBlank { o.optString("status") }
+        }.onFailure { e ->
+            AppLog.event("whq", "poll 失败 " + errText(e))
+        }.onSuccess { st ->
+            if (st != "pending") {
+                AppLog.event("whq", "poll status=" + st)
+            }
         }
     }
 
@@ -118,6 +124,8 @@ class WhqClient(context: Context) {
                 if (!o.has("room")) return@mapNotNull null
                 Room(area, o)
             }
+        }.onFailure { e ->
+            AppLog.event("whq", "rooms $area 失败 " + errText(e))
         }
     }
 
@@ -130,14 +138,24 @@ class WhqClient(context: Context) {
             val reqBody = JSONObject().put("area", room.area).put("room", room.raw)
             var last: Exception? = null
             for (attempt in 0..1) {
+                val t0 = System.currentTimeMillis()
                 try {
                     val body = execute(postJson("/fapi/utility_bill/get_balance_raw", reqBody)).trim()
                     val arr = JSONArray(body)
                     val raws = (0 until arr.length()).map { arr.optString(it) }
-                    AppLog.event("whq", "balance " + room.name + " raw=" + raws.size)
+                    AppLog.event(
+                        "whq",
+                        "balance " + room.name + " raw=" + raws.size +
+                            " attempt=" + attempt + " ms=" + (System.currentTimeMillis() - t0),
+                    )
                     return@catching raws
                 } catch (e: Exception) {
                     last = e
+                    AppLog.event(
+                        "whq",
+                        "balance " + room.name + " 失败 attempt=" + attempt +
+                            " ms=" + (System.currentTimeMillis() - t0) + " " + errText(e),
+                    )
                     if (attempt == 0) Thread.sleep(180)
                 }
             }
@@ -157,6 +175,7 @@ class WhqClient(context: Context) {
                 var start = end.minusDays(3)
                 var first = true
                 for (w in 0 until maxWindows) {
+                    val t0 = System.currentTimeMillis()
                     val body = try {
                         execute(
                             postJson(
@@ -171,6 +190,11 @@ class WhqClient(context: Context) {
                             20,
                         )
                     } catch (e: Exception) {
+                        AppLog.event(
+                            "whq",
+                            "usage " + room.name + " 窗口" + w + " 失败 ms=" +
+                                (System.currentTimeMillis() - t0) + " " + errText(e),
+                        )
                         if (first) throw e else break
                     }
                     first = false
@@ -188,6 +212,7 @@ class WhqClient(context: Context) {
                     end = start.minusDays(1)
                     start = end.minusDays(4)
                 }
+                AppLog.event("whq", "usage " + room.name + " rows=" + out.size)
                 out.sortedByDescending { it.date }
             }
         }
@@ -197,6 +222,10 @@ class WhqClient(context: Context) {
     }
 
     fun clearSession() = jar.clear()
+
+    /** 日志里的错误摘要：异常类名 + 简短信息，不含 cookie/响应体 */
+    private fun errText(e: Throwable): String =
+        e.javaClass.simpleName + ": " + (e.message ?: "").take(80)
 
     companion object {
         const val BASE = "https://whgfwdt.hpu.edu.cn"

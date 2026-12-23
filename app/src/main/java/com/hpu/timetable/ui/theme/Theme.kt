@@ -1,56 +1,37 @@
 package com.hpu.timetable.ui.theme
 
 import android.app.Activity
-import android.os.Build
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
-)
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 
 @Composable
 fun HpuTimetableTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    /** system / light / dark */
+    themeMode: String = "system",
+    /** false = Miuix 默认配色；true = 跟随系统壁纸取色（Monet） */
+    monet: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    val actualMode = when (themeMode) {
+        "light" -> if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+        "dark" -> if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+        else -> if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+    }
+    val controller = remember(actualMode) { ThemeController(actualMode) }
+    val darkTheme = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
     }
 
     val view = LocalView.current
@@ -61,10 +42,26 @@ fun HpuTimetableTheme(
         }
     }
 
-    // MD3 Expressive：组件自动获得弹簧动效与 expressive 形状；动态取色保留
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    // 固定同一条组合结构：主题切换只换 controller 和 config，不换分支。
+    // 否则（例如 强制浅色 ↔ 跟随系统）AppRoot 的 remember 状态会被整体销毁，页面跳回首页。
+    val nightMode = when (themeMode) {
+        "light" -> Configuration.UI_MODE_NIGHT_NO
+        "dark" -> Configuration.UI_MODE_NIGHT_YES
+        else -> null
+    }
+    val currentConfig = LocalConfiguration.current
+    val overrideConfig = remember(currentConfig, nightMode) {
+        if (nightMode == null) {
+            currentConfig
+        } else {
+            Configuration(currentConfig).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+            }
+        }
+    }
+    CompositionLocalProvider(LocalConfiguration provides overrideConfig) {
+        MiuixTheme(controller = controller) {
+            content()
+        }
+    }
 }

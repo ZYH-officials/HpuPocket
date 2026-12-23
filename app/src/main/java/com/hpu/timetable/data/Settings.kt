@@ -7,6 +7,7 @@ import java.time.LocalDate
 object Settings {
     private const val KEY_START = "semester_start"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_MONET = "theme_monet"
     private const val PREFS = "hpu_settings"
 
     private const val KEY_CLASS_ON = "notify_class_on"
@@ -34,6 +35,13 @@ object Settings {
 
     fun setThemeMode(ctx: Context, mode: String) {
         prefs(ctx).edit().putString(KEY_THEME, mode).apply()
+    }
+
+    /** 主题色是否跟随系统壁纸（Monet）；false 为 Miuix 默认配色 */
+    fun themeMonet(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_MONET, false)
+
+    fun setThemeMonet(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_MONET, on).apply()
     }
 
     // ---------- 通知设置 ----------
@@ -104,6 +112,15 @@ object Settings {
 
     fun setLastAutoLogin(ctx: Context, at: Long) {
         prefs(ctx).edit().putLong("auto_login_at", at).apply()
+    }
+
+    // ---------- 微后勤电量摘要 ----------
+
+    /** 首页电量卡展示的最近一次余额摘要，如「3号楼302 · 照明剩余电量 23.45」 */
+    fun whqSummary(ctx: Context): String = prefs(ctx).getString("whq_summary", "").orEmpty()
+
+    fun setWhqSummary(ctx: Context, summary: String) {
+        prefs(ctx).edit().putString("whq_summary", summary).apply()
     }
 
     const val DEFAULT_START = "2026-08-31"
