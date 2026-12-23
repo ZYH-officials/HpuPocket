@@ -130,7 +130,7 @@ fun ElectricityScreen(onBack: () -> Unit) {
             r.onSuccess { list ->
                 if (!list.isNullOrEmpty()) found += area to list
             }.onFailure { e ->
-                if (roomError == null) roomError = e.message ?: "房间列表读取失败"
+                if (roomError == null) roomError = friendlyWhqError(e.message, "房间列表读取失败")
             }
         }
         areas = found
@@ -155,7 +155,9 @@ fun ElectricityScreen(onBack: () -> Unit) {
                         }
                         updateRoom(room.key) { it.copy(loading = false, items = items, error = null) }
                     }.onFailure { e ->
-                        updateRoom(room.key) { it.copy(loading = false, error = e.message ?: "电量查询失败") }
+                        updateRoom(room.key) {
+                            it.copy(loading = false, error = friendlyWhqError(e.message, "电量查询失败"))
+                        }
                     }
                 }
                 launch {
@@ -621,6 +623,14 @@ private fun dayLabel(date: String): String {
     return String.format("%02d-%02d", d.monthValue, d.dayOfMonth) + " " +
         week[d.dayOfWeek.value - 1]
 }
+
+/** 上游超时时给一句人话，其它错误原样显示 */
+private fun friendlyWhqError(message: String?, fallback: String): String =
+    if (message != null && message.contains("timeout", ignoreCase = true)) {
+        "微后勤服务器响应超时，请稍后重试"
+    } else {
+        message ?: fallback
+    }
 
 /** 同一天合并：跳过 0 度，剩下的按「照明 1.95 · 空调 3.75 度」展示 */
 private fun usageSummary(rows: List<WhqClient.UsageRecord>): String {

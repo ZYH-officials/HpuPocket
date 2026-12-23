@@ -102,6 +102,12 @@ class WhqClient(context: Context) {
             val o = JSONObject(body)
             val fromData = o.optJSONObject("data")?.optString("status").orEmpty()
             fromData.ifBlank { o.optString("status") }
+        }.onFailure { e ->
+            AppLog.event("whq", "poll 失败 " + errText(e))
+        }.onSuccess { st ->
+            if (st != "pending") {
+                AppLog.event("whq", "poll status=" + st)
+            }
         }
     }
 
