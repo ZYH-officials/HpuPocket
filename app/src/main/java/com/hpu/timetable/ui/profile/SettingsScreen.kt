@@ -9,27 +9,36 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -44,8 +53,11 @@ import com.hpu.timetable.ui.MiuixAlertDialog
 import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
 import com.hpu.timetable.notify.SchedulePlanner
+import com.hpu.timetable.update.ApkInstaller
 import com.hpu.timetable.update.UpdateChecker
+import com.hpu.timetable.update.UpdateDownloader
 import com.hpu.timetable.update.UpdateInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,6 +137,60 @@ fun SettingsScreen(
     var quoteSource by remember { mutableStateOf(Settings.quoteSource(ctx)) }
     var libTesting by remember { mutableStateOf(false) }
     var libTestResult by remember { mutableStateOf<String?>(null) }
+    var customMirrors by remember { mutableStateOf(Settings.updateMirrors(ctx)) }
+    var showingMirrors by remember { mutableStateOf(false) }
+    var mirrorInput by remember { mutableStateOf("") }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadVersion by remember { mutableStateOf("") }
+    var downloadInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var downloadDone by remember { mutableLongStateOf(0L) }
+    var downloadTotal by remember { mutableLongStateOf(0L) }
+    var downloadError by remember { mutableStateOf<String?>(null) }
+    var readyApk by remember { mutableStateOf<java.io.File?>(null) }
+    var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun openUpdateInBrowser(url: String) {
+        runCatching { uriHandler.openUri(url) }
+            .onFailure { toast(ctx, "打不开浏览器") }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        downloading = false
+        downloadDone = 0L
+        downloadTotal = 0L
+    }
+
+    fun startUpdateDownload(info: UpdateInfo) {
+        cancelDownload()
+        downloadInfo = info
+        downloadVersion = info.version
+        downloadDone = 0L
+        downloadTotal = 0L
+        downloadError = null
+        readyApk = null
+        downloading = true
+        downloadJob = scope.launch {
+            val result = UpdateDownloader.download(
+                ctx, info.url, "HpuPocket-" + info.version + ".apk",
+            ) { done, total ->
+                downloadDone = done
+                downloadTotal = total
+            }
+            downloading = false
+            result.onSuccess { file ->
+                readyApk = file
+                if (ApkInstaller.canInstall(ctx) && ApkInstaller.install(ctx, file)) {
+                    readyApk = null
+                }
+            }.onFailure { e ->
+                if (e !is CancellationException) {
+                    downloadError = e.message ?: "下载失败"
+                }
+            }
+        }
+    }
 
     // 从相册选一张图，复制到 filesDir 当「我的」页背景
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -594,6 +660,19 @@ fun SettingsScreen(
                     },
                 )
                 ArrowPreference(
+                    title = "下载镜像",
+                    summary = if (customMirrors.isEmpty()) {
+                        "内置 " + UpdateDownloader.builtInMirrors.size + " 个镜像，失败用官方"
+                    } else {
+                        "自定义 " + customMirrors.size + " 个 + 内置 " + UpdateDownloader.builtInMirrors.size + " 个"
+                    },
+                    onClick = {
+                        customMirrors = Settings.updateMirrors(ctx)
+                        mirrorInput = ""
+                        showingMirrors = true
+                    },
+                )
+                ArrowPreference(
                     title = "关于河理课表",
                     summary = "版本与数据来源",
                     onClick = onOpenAbout,
@@ -729,14 +808,14 @@ fun SettingsScreen(
     }
 
     updateResult?.let { info ->
+        val canInApp = UpdateDownloader.isApkUrl(info.url)
         MiuixAlertDialog(
             show = true,
             title = "发现新版本 " + info.version,
-            confirmText = "去下载",
+            confirmText = if (canInApp) "下载更新" else "去下载",
             onConfirm = {
                 updateResult = null
-                runCatching { uriHandler.openUri(info.url) }
-                    .onFailure { toast(ctx, "打不开浏览器") }
+                if (canInApp) startUpdateDownload(info) else openUpdateInBrowser(info.url)
             },
             dismissText = "以后再说",
             onDismissRequest = { updateResult = null },
@@ -754,6 +833,154 @@ fun SettingsScreen(
                 lineHeight = 19.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+            )
+        }
+    }
+
+    if (downloading) {
+        val c = MiuixTheme.colorScheme
+        val progress = if (downloadTotal > 0L) {
+            (downloadDone.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val status = if (downloadTotal > 0L) {
+            "v" + downloadVersion + " · " + (progress * 100).toInt() + "%"
+        } else {
+            "v" + downloadVersion + " · " + String.format(java.util.Locale.ROOT, "%.1f MB", downloadDone / 1048576.0)
+        }
+        MiuixAlertDialog(
+            show = true,
+            title = "正在下载更新",
+            summary = status,
+            confirmText = "取消",
+            onConfirm = { cancelDownload() },
+            onDismissRequest = { cancelDownload() },
+            dismissText = null,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(c.surfaceContainerHigh),
+            ) {
+                if (progress > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(c.primary),
+                    )
+                }
+            }
+        }
+    }
+
+    readyApk?.let { file ->
+        val canInstall = ApkInstaller.canInstall(ctx)
+        MiuixAlertDialog(
+            show = true,
+            title = "更新已下载",
+            summary = if (canInstall) {
+                "HpuPocket-" + downloadVersion + " 已下载完成"
+            } else {
+                "需要允许安装未知应用才能继续"
+            },
+            confirmText = if (canInstall) "安装" else "去授权",
+            onConfirm = {
+                if (ApkInstaller.canInstall(ctx)) {
+                    if (ApkInstaller.install(ctx, file)) readyApk = null else toast(ctx, "调不起系统安装器")
+                } else {
+                    ApkInstaller.openPermissionSettings(ctx)
+                }
+            },
+            dismissText = "稍后",
+            onDismissRequest = { readyApk = null },
+        )
+    }
+
+    downloadError?.let { err ->
+        MiuixAlertDialog(
+            show = true,
+            title = "下载失败",
+            summary = err + "\n可以改用浏览器下载",
+            confirmText = "浏览器打开",
+            onConfirm = {
+                downloadError = null
+                downloadInfo?.let { openUpdateInBrowser(it.url) }
+            },
+            dismissText = "关闭",
+            onDismissRequest = { downloadError = null },
+        )
+    }
+
+    if (showingMirrors) {
+        val c = MiuixTheme.colorScheme
+        MiuixAlertDialog(
+            show = true,
+            title = "更新下载镜像",
+            summary = "下载更新时先按顺序试镜像，都不行再用 GitHub 官方地址",
+            confirmText = "添加",
+            onConfirm = {
+                val v = mirrorInput.trim()
+                when {
+                    !v.startsWith("http://") && !v.startsWith("https://") ->
+                        toast(ctx, "请输入 http(s) 开头的镜像地址")
+                    v in customMirrors -> toast(ctx, "已存在")
+                    else -> {
+                        customMirrors = customMirrors + v
+                        Settings.setUpdateMirrors(ctx, customMirrors)
+                        mirrorInput = ""
+                        toast(ctx, "已添加")
+                    }
+                }
+            },
+            dismissText = "关闭",
+            onDismissRequest = { showingMirrors = false },
+        ) {
+            if (customMirrors.isEmpty()) {
+                Text("还没有自定义镜像", fontSize = 12.sp, color = c.onSurfaceVariantSummary)
+            } else {
+                customMirrors.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            m,
+                            fontSize = 12.sp,
+                            color = c.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "移除",
+                            fontSize = 12.sp,
+                            color = c.error,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    customMirrors = customMirrors - m
+                                    Settings.setUpdateMirrors(ctx, customMirrors)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                "内置 " + UpdateDownloader.builtInMirrors.size + " 个镜像：" +
+                    UpdateDownloader.builtInMirrors.joinToString("、") { it.removePrefix("https://").trimEnd('/') },
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            TextField(
+                value = mirrorInput,
+                onValueChange = { mirrorInput = it },
+                label = "镜像地址前缀，如 https://ghproxy.net/",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

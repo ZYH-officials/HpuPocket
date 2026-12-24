@@ -170,6 +170,25 @@ object Settings {
 
     val QUOTE_SOURCE_VALUES = listOf("hitokoto", "hitokoto:i", "hitokoto:d", "hitokoto:j", "local")
 
+    // ---------- 更新下载镜像 ----------
+
+    /** 用户自定义的镜像前缀（一行一个），内置镜像另在 UpdateDownloader 里 */
+    fun updateMirrors(ctx: Context): List<String> =
+        prefs(ctx).getString("update_mirrors", "").orEmpty()
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+    fun setUpdateMirrors(ctx: Context, mirrors: List<String>) {
+        prefs(ctx).edit()
+            .putString(
+                "update_mirrors",
+                mirrors.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n"),
+            )
+            .apply()
+    }
+
     // ---------- 课表来源 ----------
 
     /** "all" = 教务 + 实验；"jw" = 只显示教务课表 */
