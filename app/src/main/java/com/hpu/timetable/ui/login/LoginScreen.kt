@@ -166,7 +166,7 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
         }
 
         status = "登录成功，正在同步课表…"
-        val sync = JwClient(cookieJar).fetchCourses()
+        val sync = JwClient(cookieJar).fetchCurrentCourses()
         onSuccess(sync.getOrNull(), sync.exceptionOrNull()?.message)
     }
 

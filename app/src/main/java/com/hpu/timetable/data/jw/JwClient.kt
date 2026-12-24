@@ -92,7 +92,20 @@ class JwClient(private val cookieJar: PersistCookieJar) {
         }
     }
 
-    suspend fun fetchCourses(semesterId: String = ""): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
+    /**
+     * 只拉当前学期的教务课表：先确定当前学期 id，再显式请求该学期。
+     * 不能传空 semester.id：教务会按会话上次选中的学期返回（看过其它学期或新会话可能给下学期）。
+     */
+    suspend fun fetchCurrentCourses(): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
+        catching {
+            val semesters = fetchSemesters().getOrThrow()
+            val current = semesters.firstOrNull { it.isCurrent }
+                ?: error("无法确定当前学期")
+            fetchCourses(current.id).getOrThrow()
+        }
+    }
+
+    suspend fun fetchCourses(semesterId: String): Result<List<CourseInstance>> = withContext(Dispatchers.IO) {
         catching {
             // 先走 eams 登录入口，让 CAS 完成一次票据交换（直接访问课表页会被反复挡回）
             var loginUrl = ""

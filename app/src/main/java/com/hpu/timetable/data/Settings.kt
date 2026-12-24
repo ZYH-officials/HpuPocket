@@ -124,11 +124,17 @@ object Settings {
 
     // ---------- 入学年级 ----------
 
-    /** 入学年份，如 2026；0 表示未设置（不筛选学期） */
+    /** 入学年份，如 2026；0 表示不筛选（选「无」或未设置） */
     fun enrollYear(ctx: Context): Int = prefs(ctx).getInt("enroll_year", 0)
 
+    /** 是否主动选过（区分「还没选过」和明确选了「无」） */
+    fun enrollYearSet(ctx: Context): Boolean = prefs(ctx).getBoolean("enroll_year_set", false)
+
     fun setEnrollYear(ctx: Context, year: Int) {
-        prefs(ctx).edit().putInt("enroll_year", year).apply()
+        prefs(ctx).edit()
+            .putInt("enroll_year", year.coerceAtLeast(0))
+            .putBoolean("enroll_year_set", true)
+            .apply()
     }
 
     // ---------- 称呼 ----------
@@ -163,6 +169,25 @@ object Settings {
     }
 
     val QUOTE_SOURCE_VALUES = listOf("hitokoto", "hitokoto:i", "hitokoto:d", "hitokoto:j", "local")
+
+    // ---------- 更新下载镜像 ----------
+
+    /** 用户自定义的镜像前缀（一行一个），内置镜像另在 UpdateDownloader 里 */
+    fun updateMirrors(ctx: Context): List<String> =
+        prefs(ctx).getString("update_mirrors", "").orEmpty()
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+    fun setUpdateMirrors(ctx: Context, mirrors: List<String>) {
+        prefs(ctx).edit()
+            .putString(
+                "update_mirrors",
+                mirrors.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n"),
+            )
+            .apply()
+    }
 
     // ---------- 课表来源 ----------
 

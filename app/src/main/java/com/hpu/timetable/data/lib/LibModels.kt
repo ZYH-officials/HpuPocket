@@ -40,11 +40,16 @@ data class LibSeat(
     val window: Boolean = false,
     val power: Boolean = false,
     val computer: Boolean = false,
+    /** 座位在房间平面图里的行列（来自 layout 的 row*1000+col 键）；筛选接口没有时为 -1 */
+    val row: Int = -1,
+    val col: Int = -1,
 )
 
 data class LibLayout(
     val name: String,
     val seats: List<LibSeat>,
+    val rows: Int = 0,
+    val cols: Int = 0,
 )
 
 data class LibUser(

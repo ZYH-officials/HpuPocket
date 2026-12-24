@@ -71,6 +71,8 @@ object LibParser {
     fun parseLayout(data: JSONObject): LibLayout {
         val name = str(data, "name").ifBlank { str(data, "roomName") }
         val seats = ArrayList<LibSeat>()
+        var maxRow = 0
+        var maxCol = 0
         data.optJSONObject("layout")?.let { layout ->
             val keys = layout.keys()
             while (keys.hasNext()) {
@@ -84,6 +86,12 @@ object LibParser {
                 val floor = str(item, "floor")
                     .ifBlank { str(item, "floorName") }
                     .ifBlank { str(item, "floor_name") }
+                // 平面图键是 row*1000+col（如 1005 表示第 1 行第 5 列）
+                val keyInt = key.toIntOrNull()
+                val row = item.optInt("row", keyInt?.div(1000) ?: -1)
+                val col = item.optInt("col", keyInt?.rem(1000) ?: -1)
+                if (row >= 0) maxRow = maxOf(maxRow, row + 1)
+                if (col >= 0) maxCol = maxOf(maxCol, col + 1)
                 seats += LibSeat(
                     id = str(item, "id").ifBlank { key },
                     number = number,
@@ -94,13 +102,20 @@ object LibParser {
                     window = item.optBoolean("window", false),
                     power = item.optBoolean("power", false),
                     computer = item.optBoolean("computer", false),
+                    row = row,
+                    col = col,
                 )
             }
         }
         seats.sortWith(
             compareBy<LibSeat> { it.number.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }
         )
-        return LibLayout(name, seats)
+        return LibLayout(
+            name = name,
+            seats = seats,
+            rows = maxOf(data.optInt("rows", 0), maxRow),
+            cols = maxOf(data.optInt("cols", 0), maxCol),
+        )
     }
 
     /** searchSeats 的 data.seats 是 {座位ID: {...}} 的对象，也兼容数组 */
