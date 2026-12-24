@@ -46,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -86,6 +88,32 @@ import kotlin.math.roundToInt
 private val DAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val BIG_TIMES = listOf("08:00", "10:00", "14:30", "16:30", "19:00")
 private val BIG_ENDS = listOf("09:40", "11:40", "16:10", "18:10", "20:40")
+private val SLOT_STARTS = listOf(
+    LocalTime.of(8, 0), LocalTime.of(10, 0), LocalTime.of(14, 30),
+    LocalTime.of(16, 30), LocalTime.of(19, 0),
+)
+private val SLOT_ENDS = listOf(
+    LocalTime.of(9, 40), LocalTime.of(11, 40), LocalTime.of(16, 10),
+    LocalTime.of(18, 10), LocalTime.of(20, 40),
+)
+
+/** 当前时刻在 5 个大节网格里的纵向比例（0..1）；课间停在上一节底部，08:00 前/20:40 后返回 null */
+private fun nowLineFraction(now: LocalTime): Float? {
+    if (now < SLOT_STARTS.first() || now > SLOT_ENDS.last()) return null
+    val n = now.toSecondOfDay()
+    for (i in 0 until 5) {
+        val s = SLOT_STARTS[i].toSecondOfDay()
+        val e = SLOT_ENDS[i].toSecondOfDay()
+        when {
+            n <= e -> {
+                val frac = ((n - s).toFloat() / (e - s).coerceAtLeast(1)).coerceIn(0f, 1f)
+                return (i + frac) / 5f
+            }
+            i < 4 && n < SLOT_STARTS[i + 1].toSecondOfDay() -> return (i + 1) / 5f
+        }
+    }
+    return null
+}
 private val TIME_COL_W = 36.dp
 private val HEADER_H = 22.dp
 private const val TOTAL_WEEKS = 20
@@ -97,15 +125,18 @@ fun ScheduleScreen(
 ) {
     val ctx = LocalContext.current
     var today by remember { mutableStateOf(LocalDate.now()) }
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
     // 整点分钟对齐刷新：页面挂着跨天时，日期/周次也要跟着走
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
             today = LocalDate.now()
+            nowTime = LocalTime.now()
         }
     }
     val currentWeek = remember(today) { TimetableRepository.currentWeek(today) }
     val todayDay = today.dayOfWeek.value
+    val nowFraction = remember(nowTime) { nowLineFraction(nowTime) }
     val scope = rememberCoroutineScope()
     val c = MiuixTheme.colorScheme
 
@@ -342,6 +373,30 @@ fun ScheduleScreen(
                                         .padding(horizontal = 0.5.dp, vertical = 1.dp),
                                 ) {
                                     CourseCard(item, Modifier.fillMaxSize()) { selected = item }
+                                }
+                            }
+
+                            // 当前时间线：只在当前学期的当前周显示，位置随分钟移动
+                            if (!viewingOther && pageWeek == currentWeek &&
+                                currentWeek in 1..TOTAL_WEEKS && nowFraction != null
+                            ) {
+                                val lineY = maxHeight * nowFraction
+                                androidx.compose.foundation.Canvas(
+                                    Modifier
+                                        .offset(x = TIME_COL_W, y = lineY - 1.dp)
+                                        .width(colW * 7f)
+                                        .height(2.dp),
+                                ) {
+                                    drawLine(
+                                        color = c.primary.copy(alpha = 0.8f),
+                                        start = Offset(0f, size.height / 2f),
+                                        end = Offset(size.width, size.height / 2f),
+                                        strokeWidth = 1.5.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            floatArrayOf(7.dp.toPx(), 5.dp.toPx()),
+                                            0f,
+                                        ),
+                                    )
                                 }
                             }
                         }
