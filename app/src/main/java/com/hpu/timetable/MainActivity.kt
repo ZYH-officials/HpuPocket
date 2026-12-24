@@ -370,6 +370,11 @@ private fun AppRoot(
                 onBack = { subPage = null; tab = 0 },
             )
         }
+        "library" -> {
+            com.hpu.timetable.ui.lib.LibraryScreen(
+                onBack = { subPage = null; tab = 0 },
+            )
+        }
         "overview" -> {
             com.hpu.timetable.ui.overview.WeekOverviewScreen(
                 onBack = { subPage = null; tab = 0 },
@@ -420,6 +425,7 @@ private fun AppRoot(
                     PersistCookieJar(ctx).clear()
                     UserStore.clear(ctx)
                     userName = ""
+                    com.hpu.timetable.data.lib.LibClient.clearSession(ctx)
                     TimetableRepository.clearCourseCaches(ctx)
                     ctx.filesDir.resolve("exams.json").delete()
                     exams = emptyList()
@@ -509,6 +515,7 @@ private fun AppRoot(
                         onOpenRooms = { subPage = "rooms" },
                         onOpenHomework = { subPage = "homework" },
                         onOpenElectricity = { subPage = "electricity" },
+                        onOpenLibrary = { subPage = "library" },
                         hwConfigured = hwConfigured,
                         hwPending = hwPending,
                         hwRefreshing = hwRefreshing,

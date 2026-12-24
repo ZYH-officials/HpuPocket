@@ -244,6 +244,7 @@ fun AboutScreen(onBack: () -> Unit) {
                                 listOf(
                                     "教务系统：课表、考试、成绩、空闲教室",
                                     "实验平台：实验课表与上课地点，支持网页导入兜底",
+                                    "图书馆座位系统（seatlib.hpu.edu.cn）：空闲座位与预约记录，只读查询",
                                     "作业平台 smartestu.cn（第三方）：待交作业，账号单独填写",
                                     "一言 hitokoto.cn：首页短句，失败时用内置句",
                                 ),

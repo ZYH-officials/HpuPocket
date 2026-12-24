@@ -65,6 +65,7 @@ import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Battery
 import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.EducationTraining
 import top.yukonga.miuix.kmp.icon.symbol.NotificationReminders
 import top.yukonga.miuix.kmp.icon.symbol.PaperTexture
 import top.yukonga.miuix.kmp.icon.symbol.QuotationMarks
@@ -116,6 +117,7 @@ fun HomeScreen(
     onOpenRooms: () -> Unit = {},
     onOpenHomework: () -> Unit = {},
     onOpenElectricity: () -> Unit = {},
+    onOpenLibrary: () -> Unit = {},
     /** 是否已经配置过作业平台 */
     hwConfigured: Boolean = false,
     /** 未完成作业数；null 表示还没统计过 */
@@ -129,7 +131,6 @@ fun HomeScreen(
     onRefreshQuote: () -> Unit = {},
 ) {
     val c = MiuixTheme.colorScheme
-    val ctx = LocalContext.current
     var minuteTick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -143,7 +144,6 @@ fun HomeScreen(
     val todayCourses = courses.filter { it.week == currentWeek && it.day == todayDay }.sortedBy { it.big }
     val currentCourse = todayCourses.firstOrNull { courseStart(it) <= now && courseEnd(it) > now }
     val nextCourse = todayCourses.firstOrNull { courseStart(it) > now }
-    val whqSummary = remember(ctx) { Settings.whqSummary(ctx) }
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
 
     // 正在上/下节课：没课或已上完时预览明天第一节课
@@ -311,36 +311,10 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "electricity") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(0.dp),
-                    onClick = onOpenElectricity,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TintedIcon(MiuixIcons.Symbol.Battery, size = 42.dp, iconSize = 22.dp, tint = c.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "宿舍电量",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = c.onSurface,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                whqSummary.ifBlank { "查看电费余额与用电记录" },
-                                fontSize = 12.sp,
-                                color = c.onSurfaceVariantSummary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text("›", fontSize = 18.sp, color = c.onSurfaceVariantSummary)
-                    }
+            item(key = "services") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickCard("宿舍电量", MiuixIcons.Symbol.Battery, onOpenElectricity, Modifier.weight(1f))
+                    QuickCard("图书馆", MiuixIcons.Symbol.EducationTraining, onOpenLibrary, Modifier.weight(1f))
                 }
             }
 
