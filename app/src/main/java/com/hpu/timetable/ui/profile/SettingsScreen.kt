@@ -121,6 +121,8 @@ fun SettingsScreen(
     var editingName by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
     var quoteSource by remember { mutableStateOf(Settings.quoteSource(ctx)) }
+    var libTesting by remember { mutableStateOf(false) }
+    var libTestResult by remember { mutableStateOf<String?>(null) }
 
     // 从相册选一张图，复制到 filesDir 当「我的」页背景
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -455,6 +457,61 @@ fun SettingsScreen(
                         },
                     )
                     ArrowPreference(
+                        title = "测试图书馆只读接口",
+                        summary = if (libTesting) "正在通过 CAS 登录态拉取…" else "场馆、阅览室、座位图、我的预约",
+                        onClick = {
+                            if (libTesting) return@ArrowPreference
+                            libTesting = true
+                            scope.launch {
+                                val result = com.hpu.timetable.data.auth.SessionGate.run(
+                                    ctx, allowLogin = true, notifyGlobal = false,
+                                ) {
+                                    val lib = com.hpu.timetable.data.lib.LibClient(ctx)
+                                    val filters = lib.fetchFilters().getOrThrow()
+                                    val building = filters.buildings.firstOrNull() ?: error("没有可选场馆")
+                                    val date = filters.dates.firstOrNull() ?: java.time.LocalDate.now().toString()
+                                    val floors = lib.fetchFloors(building.id).getOrThrow()
+                                    val rooms = lib.fetchRoomStats(building.id, date).getOrThrow()
+                                    val room = rooms.firstOrNull()
+                                    val layout = room?.let { lib.fetchLayout(it.roomId, date).getOrThrow() }
+                                    val user = lib.fetchUser().getOrThrow()
+                                    val current = lib.fetchCurrentReservations().getOrThrow()
+                                    val history = lib.fetchHistory(1, 20).getOrThrow()
+                                    val violations = lib.fetchViolations().getOrThrow()
+                                    buildString {
+                                        append("场馆 ").append(filters.buildings.size)
+                                        append("：").append(filters.buildings.joinToString("、") { it.name }.take(60)).append("\n")
+                                        append("日期 ").append(filters.dates.take(3).joinToString("、")).append("\n")
+                                        append("楼层 ").append(floors.size).append("，阅览室 ").append(rooms.size).append("\n")
+                                        if (room != null) {
+                                            append("示例 ").append(room.room).append("：空闲 ")
+                                            append(room.free).append("/").append(room.totalSeats).append("\n")
+                                        }
+                                        if (layout != null) {
+                                            append("座位图 ").append(layout.seats.size).append(" 座，空闲 ")
+                                            append(layout.seats.count { it.available }).append("\n")
+                                        }
+                                        append("用户 ").append(user.name.ifBlank { user.username })
+                                        append("，违约 ").append(user.violationCount).append("\n")
+                                        append("当前预约 ").append(current.size).append("，历史 ")
+                                        append(history.reservations.size).append("（共 ").append(history.total ?: "?").append("）\n")
+                                        append("违约记录 ").append(violations.size)
+                                    }
+                                }
+                                libTesting = false
+                                libTestResult = result.getOrElse { e ->
+                                    "失败：" + when (e) {
+                                        is com.hpu.timetable.data.auth.ReloginCooldownException ->
+                                            "刚重登过，" + e.waitSeconds + " 秒后再试"
+                                        is com.hpu.timetable.data.auth.SessionExpiredException ->
+                                            "登录已过期，且无法自动重登"
+                                        else -> e.message ?: "未知错误"
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    ArrowPreference(
                         title = "测试周概览通知",
                         onClick = {
                             val s = SchedulePlanner.nextWeekSummary(ctx)
@@ -552,6 +609,18 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    libTestResult?.let { msg ->
+        MiuixAlertDialog(
+            show = true,
+            title = "图书馆只读测试",
+            summary = msg,
+            confirmText = "关闭",
+            onConfirm = { libTestResult = null },
+            onDismissRequest = { libTestResult = null },
+            dismissText = null,
+        )
     }
 
     if (editingName) {

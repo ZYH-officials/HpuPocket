@@ -1,0 +1,81 @@
+package com.hpu.timetable.data.lib
+
+/** 图书馆可选场馆（buildingId + 名称） */
+data class LibBuilding(
+    val id: String,
+    val name: String,
+)
+
+/** free/filters：可预约日期和场馆列表 */
+data class LibFilters(
+    val dates: List<String>,
+    val buildings: List<LibBuilding>,
+)
+
+data class LibFloor(
+    val floorNum: Int,
+    val floorName: String,
+)
+
+/** room/stats2：某个阅览室当天的座位概况 */
+data class LibRoomStats(
+    val roomId: String,
+    val room: String,
+    val floor: Int,
+    val totalSeats: Int,
+    val free: Int,
+    val reserved: Int,
+    val inUse: Int,
+    val away: Int,
+)
+
+/** 一个座位（座位图或按时间段筛选的结果） */
+data class LibSeat(
+    val id: String,
+    val number: String,
+    val status: String,
+    val enabled: Boolean,
+    val floor: String,
+    val available: Boolean,
+    val window: Boolean = false,
+    val power: Boolean = false,
+    val computer: Boolean = false,
+)
+
+data class LibLayout(
+    val name: String,
+    val seats: List<LibSeat>,
+)
+
+data class LibUser(
+    val id: String,
+    val username: String,
+    val name: String,
+    val lastLogin: String,
+    val checkedIn: Boolean,
+    val violationCount: Int,
+)
+
+data class LibReservation(
+    val id: String,
+    val date: String,
+    val begin: String,
+    val end: String,
+    val location: String,
+    val seatNumber: String,
+    val status: String,
+    val receipt: String = "",
+    val message: String = "",
+)
+
+data class LibHistory(
+    val reservations: List<LibReservation>,
+    val total: Int? = null,
+)
+
+data class LibViolation(
+    val id: String,
+    val date: String,
+    val type: String,
+    val reason: String,
+)

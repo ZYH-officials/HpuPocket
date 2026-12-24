@@ -151,6 +151,7 @@ fun LoginScreen(onSuccess: (List<CourseInstance>?, String?) -> Unit) {
         if (switched) {
             TimetableRepository.clearForAccountSwitch(ctx)
             com.hpu.timetable.data.jw.RoomCache.clear()
+            com.hpu.timetable.data.lib.LibClient.clearSession(ctx)
         }
         val initialName = if (!switched && oldName.isNotBlank()) oldName else account
         UserStore.markLoggedIn(ctx, account, initialName)
