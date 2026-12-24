@@ -581,7 +581,7 @@ private fun AppRoot(
                                 scope.launch {
                                     val source = Settings.timetableSource(ctx)
                                     val r = com.hpu.timetable.data.auth.SessionGate.run(ctx, allowLogin = true) {
-                                        JwClient(PersistCookieJar(ctx)).fetchCourses().getOrThrow()
+                                        JwClient(PersistCookieJar(ctx)).fetchCurrentCourses().getOrThrow()
                                     }
                                     r.onSuccess { list ->
                                         TimetableRepository.save(ctx, list)
