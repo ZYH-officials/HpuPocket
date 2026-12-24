@@ -692,10 +692,10 @@ fun SettingsScreen(
                 ArrowPreference(
                     title = "下载镜像",
                     summary = if (customMirrors.isEmpty()) {
-                        "内置 " + UpdateDownloader.builtInMirrors.size + " 个镜像，最后用 GitHub 官方"
+                        "内置 " + UpdateDownloader.builtInMirrors.size + " 个节点，自动测速 + 8 路并发"
                     } else {
-                        "自定义 " + customMirrors.size + " 个（优先）+ 内置 " +
-                            UpdateDownloader.builtInMirrors.size + " 个，最后官方"
+                        "自定义 " + customMirrors.size + " 个 + 内置 " +
+                            UpdateDownloader.builtInMirrors.size + " 个，自动测速"
                     },
                     onClick = {
                         customMirrors = Settings.updateMirrors(ctx)
@@ -881,10 +881,13 @@ fun SettingsScreen(
         val progress = if (downloadTotal > 0L) {
             (downloadDone.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f)
         } else 0f
-        val status = if (downloadTotal > 0L) {
-            "v" + downloadVersion + " · " + (progress * 100).toInt() + "%"
-        } else {
-            "v" + downloadVersion + " · " + String.format(java.util.Locale.ROOT, "%.1f MB", downloadDone / 1048576.0)
+        val status = when {
+            downloadTotal > 0L && downloadDone == 0L ->
+                "v" + downloadVersion + " · 正在并发测速选择最快镜像…"
+            downloadTotal > 0L ->
+                "v" + downloadVersion + " · " + (progress * 100).toInt() + "%"
+            else ->
+                "v" + downloadVersion + " · " + String.format(java.util.Locale.ROOT, "%.1f MB", downloadDone / 1048576.0)
         }
         MiuixAlertDialog(
             show = true,
@@ -959,7 +962,7 @@ fun SettingsScreen(
         MiuixAlertDialog(
             show = true,
             title = "更新下载镜像",
-            summary = "下载更新时按顺序试：自定义镜像 → 内置镜像 → GitHub 官方地址，支持断点续传",
+            summary = "下载前并发测速选最快节点，8 路分段并行；失败自动换源，GitHub 官方兜底",
             confirmText = "添加",
             onConfirm = {
                 val v = mirrorInput.trim()

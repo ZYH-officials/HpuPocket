@@ -51,21 +51,20 @@ class UpdateLogicTest {
         )
 
         val urls = UpdateDownloader.candidateUrlsFor(asset, listOf("https://custom.example/"))
-        assertEquals(
-            listOf(
-                "https://custom.example/$asset",
-                "https://ghproxy.net/$asset",
-                "https://gh-proxy.com/$asset",
-                "https://ghfast.top/$asset",
-                asset,
-            ),
-            urls,
-        )
+        assertEquals("https://custom.example/$asset", urls.first())
+        assertEquals(asset, urls.last())
+        assertEquals(1 + UpdateDownloader.builtInMirrors.size + 1, urls.size)
+        assertTrue(urls.contains("https://gh-proxy.com/$asset"))
+        assertFalse(urls.any { it.startsWith("https://ghproxy.net/") })
         // 非 GitHub 地址不加镜像
         assertEquals(
             listOf("https://other.example/app.apk"),
             UpdateDownloader.candidateUrlsFor("https://other.example/app.apk", listOf("https://m/")),
         )
+        // 重复的自定义镜像（例如与内置相同）只保留一条
+        val deduped = UpdateDownloader.candidateUrlsFor(asset, listOf("https://gh-proxy.com/", "https://gh-proxy.com"))
+        assertEquals(UpdateDownloader.builtInMirrors.size + 1, deduped.size)
+        assertEquals(1, deduped.count { it == "https://gh-proxy.com/$asset" })
     }
 
     @Test
