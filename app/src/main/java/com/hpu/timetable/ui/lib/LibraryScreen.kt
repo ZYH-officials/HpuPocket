@@ -1,6 +1,7 @@
 package com.hpu.timetable.ui.lib
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,11 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.timetable.data.auth.ReloginCooldownException
@@ -56,9 +62,14 @@ import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Power
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
+import java.time.LocalTime
 
 private data class MineBundle(
     val user: LibUser,
@@ -144,7 +155,7 @@ fun LibraryScreen(onBack: () -> Unit) {
         layoutError = null
         layout = null
         SessionGate.run(ctx, allowLogin = true, notifyGlobal = false) {
-            lib.fetchLayout(room.roomId, d).getOrThrow()
+            lib.fetchLayout(room.roomId, d, layoutBeginMinutes(d)).getOrThrow()
         }.onSuccess { layout = it }.onFailure { e -> layoutError = errText(e) }
         layoutLoading = false
     }
@@ -267,30 +278,11 @@ fun LibraryScreen(onBack: () -> Unit) {
                     shownSeats.isEmpty() -> EmptyCard("没有符合条件的座位")
                     else -> {
                         Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                shownSeats.chunked(6).forEach { row ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        row.forEach { seat -> SeatCell(seat, Modifier.weight(1f)) }
-                                        repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
+                            ChunkedSeatGrid(shownSeats)
                         }
                         if (hasAttrs) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "窗=靠窗 · 电=有电源 · 脑=带电脑",
-                                fontSize = 10.sp,
-                                color = c.onSurfaceVariantSummary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Spacer(Modifier.height(10.dp))
+                            AttrLegend()
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -593,7 +585,27 @@ private fun SeatFilterChip(
 }
 
 @Composable
+private fun ChunkedSeatGrid(seats: List<LibSeat>) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        seats.chunked(6).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                row.forEach { seat -> SeatCell(seat, Modifier.weight(1f)) }
+                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SeatCell(seat: LibSeat, modifier: Modifier = Modifier) {
+    SeatTile(seat, modifier.height(42.dp))
+}
+
+@Composable
+private fun SeatTile(seat: LibSeat, modifier: Modifier) {
     val c = MiuixTheme.colorScheme
     val away = seat.status == "AWAY"
     val bg = when {
@@ -608,14 +620,9 @@ private fun SeatCell(seat: LibSeat, modifier: Modifier = Modifier) {
         away -> c.onSecondaryContainer
         else -> c.onSurfaceVariantSummary
     }
-    val marks = buildString {
-        if (seat.window) append("窗")
-        if (seat.power) append("电")
-        if (seat.computer) append("脑")
-    }
+    val hasAttr = seat.window || seat.power || seat.computer
     Column(
         modifier
-            .height(42.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(bg),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -628,15 +635,85 @@ private fun SeatCell(seat: LibSeat, modifier: Modifier = Modifier) {
             color = fg,
             maxLines = 1,
         )
-        if (marks.isNotBlank()) {
-            Text(
-                marks,
-                fontSize = 10.sp,
-                lineHeight = 10.sp,
-                color = fg.copy(alpha = 0.85f),
-                maxLines = 1,
-            )
+        if (hasAttr) {
+            Spacer(Modifier.height(1.dp))
+            SeatAttrIcons(seat, fg.copy(alpha = 0.82f), iconSize = 12.dp, gap = 2.dp)
         }
+    }
+}
+
+/** 座位属性小图标：窗户=靠窗，电源，电脑 */
+@Composable
+private fun SeatAttrIcons(seat: LibSeat, tint: Color, iconSize: Dp, gap: Dp) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (seat.window) WindowGlyph(Modifier.size(iconSize), tint)
+        if (seat.power) Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
+            contentDescription = "电源",
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+        if (seat.computer) Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Computer),
+            contentDescription = "电脑",
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** 窗户矢量小图标：外框 + 十字窗格 */
+@Composable
+private fun WindowGlyph(modifier: Modifier = Modifier, tint: Color) {
+    Canvas(modifier) {
+        val stroke = 1.15.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val inset = stroke / 2f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(inset, inset),
+            size = Size(w - stroke, h - stroke),
+            cornerRadius = CornerRadius(1.5.dp.toPx()),
+            style = Stroke(stroke),
+        )
+        drawLine(tint, Offset(w / 2f, inset), Offset(w / 2f, h - inset), strokeWidth = stroke)
+        drawLine(tint, Offset(inset, h / 2f), Offset(w - inset, h / 2f), strokeWidth = stroke)
+    }
+}
+
+@Composable
+private fun AttrLegend() {
+    val c = MiuixTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WindowGlyph(Modifier.size(12.dp), c.onSurfaceVariantSummary)
+        Spacer(Modifier.width(4.dp))
+        Text("靠窗", fontSize = 10.sp, color = c.onSurfaceVariantSummary)
+        Spacer(Modifier.width(14.dp))
+        Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Power),
+            contentDescription = null,
+            tint = c.onSurfaceVariantSummary,
+            modifier = Modifier.size(12.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text("电源", fontSize = 10.sp, color = c.onSurfaceVariantSummary)
+        Spacer(Modifier.width(14.dp))
+        Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Computer),
+            contentDescription = null,
+            tint = c.onSurfaceVariantSummary,
+            modifier = Modifier.size(12.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text("电脑", fontSize = 10.sp, color = c.onSurfaceVariantSummary)
     }
 }
 
@@ -913,6 +990,13 @@ private fun reservationTimeText(r: LibReservation): String {
 }
 
 private fun floorPrefix(floor: Int): String = if (floor > 0) floor.toString() + " 层 · " else ""
+
+/** 和 SPA 一样带 begin：今天从当前时刻起算，其它日期从开馆 06:00 起算 */
+private fun layoutBeginMinutes(date: String): Int {
+    if (date != LocalDate.now().toString()) return 6 * 60
+    val now = LocalTime.now()
+    return maxOf(6 * 60, now.hour * 60 + now.minute)
+}
 
 private fun shortDateLabel(raw: String): String = runCatching {
     val d = LocalDate.parse(raw)

@@ -216,9 +216,18 @@ class LibClient(private val ctx: Context) {
             }
         }
 
-    suspend fun fetchLayout(roomId: String, date: String): Result<LibLayout> = withContext(Dispatchers.IO) {
+    suspend fun fetchLayout(
+        roomId: String,
+        date: String,
+        beginMinutes: Int? = null,
+    ): Result<LibLayout> = withContext(Dispatchers.IO) {
         catching {
-            val json = authedJson("GET", "/rest/v2/room/layoutByDate/" + enc(roomId) + "/" + enc(date))
+            val query = if (beginMinutes != null) mapOf("begin" to beginMinutes.coerceAtLeast(0).toString()) else emptyMap()
+            val json = authedJson(
+                "GET",
+                "/rest/v2/room/layoutByDate/" + enc(roomId) + "/" + enc(date),
+                query,
+            )
             LibParser.parseLayout(json.optJSONObject("data") ?: JSONObject())
         }
     }
