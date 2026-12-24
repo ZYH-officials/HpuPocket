@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,11 +49,19 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
+import java.time.LocalTime
 
 private val WEEK_CN = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val SLOT_LABELS = listOf("1-2", "3-4", "6-7", "8-9", "10-11")
 private val SLOT_TIMES = listOf(
     "08:00", "10:00", "14:30", "16:30", "19:00",
+)
+private val SLOT_RANGES = listOf(
+    8 * 60..9 * 60 + 40,
+    10 * 60..11 * 60 + 40,
+    14 * 60 + 30..16 * 60 + 10,
+    16 * 60 + 30..18 * 60 + 10,
+    19 * 60..20 * 60 + 40,
 )
 
 /** 空闲教室：先选楼，再看那天这栋楼每间教室哪几节空 */
@@ -242,7 +251,7 @@ fun FreeRoomScreen(onBack: () -> Unit) {
                     null,
                 )
 
-                rooms != null -> Matrix(rooms!!)
+                rooms != null -> Matrix(rooms!!, isToday = date == LocalDate.now())
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -250,95 +259,152 @@ fun FreeRoomScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Matrix(rooms: List<RoomDay>) {
+private fun Matrix(rooms: List<RoomDay>, isToday: Boolean = false) {
     val c = MiuixTheme.colorScheme
-    // 表头
-    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
-        Text(
-            "教室",
-            fontSize = 10.sp,
-            color = c.onBackgroundVariant,
-            modifier = Modifier.weight(2.3f),
-        )
-        SLOT_LABELS.forEachIndexed { i, label ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = c.onBackground)
-                Text(
-                    SLOT_TIMES[i],
-                    fontSize = 10.sp,
-                    color = c.onBackgroundVariant,
-                )
-            }
-        }
-    }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(c.dividerLine.copy(alpha = 0.4f)))
-    Spacer(Modifier.height(4.dp))
+    val nowSlot = if (isToday) {
+        val minutes = LocalTime.now().let { it.hour * 60 + it.minute }
+        SLOT_RANGES.indexOfFirst { minutes in it }
+    } else -1
+    val totalFreeSlots = rooms.sumOf { r -> r.free.count { it } }
+    val fullFree = rooms.count { r -> r.free.isNotEmpty() && r.free.all { it } }
 
-    rooms.forEach { r ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(2.3f)) {
-                // 教室名里的括号备注（如「高级型智慧教室」）挪到副标题，主标题只留房号
-                val note = if (r.name.contains("（")) r.name.substringAfter("（").removeSuffix("）") else ""
-                Text(
-                    r.name.substringBefore("（"),
-                    fontSize = 11.sp,
-                    color = c.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val sub = listOfNotNull(
-                    r.capacity.takeIf { it.isNotBlank() && it != "0" }?.let { it + " 座" },
-                    note.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (sub.isNotBlank()) {
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        sub,
-                        fontSize = 10.sp,
-                        color = c.onBackgroundVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        rooms.size.toString() + " 间教室有空",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.onSurface,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        totalFreeSlots.toString() + " 个空闲节次" +
+                            if (fullFree > 0) " · " + fullFree + " 间全天空闲" else "",
+                        fontSize = 11.sp,
+                        color = c.onSurfaceVariantSummary,
                     )
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(c.primary),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("空闲", fontSize = 10.sp, color = c.onSurfaceVariantSummary)
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(c.surfaceContainerHigh),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("有课", fontSize = 10.sp, color = c.onSurfaceVariantSummary)
+                }
             }
-            r.free.forEach { free ->
-                Box(Modifier.weight(1f).padding(horizontal = 2.dp)) {
+            Spacer(Modifier.height(12.dp))
+
+            // 表头
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    "教室",
+                    fontSize = 10.sp,
+                    color = c.onSurfaceVariantSummary,
+                    modifier = Modifier.weight(2.6f).padding(start = 4.dp),
+                )
+                SLOT_LABELS.forEachIndexed { i, label ->
+                    val active = i == nowSlot
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            label,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) c.primary else c.onSurface,
+                        )
+                        Text(
+                            SLOT_TIMES[i],
+                            fontSize = 10.sp,
+                            color = if (active) c.primary else c.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+
+            rooms.forEachIndexed { index, r ->
+                if (index > 0) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (free) Color(0xFF5FB878).copy(alpha = 0.85f)
-                                else c.surfaceContainerHigh
-                            )
+                            .padding(horizontal = 4.dp)
+                            .height(1.dp)
+                            .background(c.dividerLine.copy(alpha = 0.25f)),
                     )
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(2.6f).padding(start = 4.dp, end = 4.dp)) {
+                        // 教室名里的括号备注（如「高级型智慧教室」）挪到副标题，主标题只留房号
+                        val note = if (r.name.contains("（")) r.name.substringAfter("（").removeSuffix("）") else ""
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                r.name.substringBefore("（"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (r.free.isNotEmpty() && r.free.all { it }) {
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(c.primary.copy(alpha = 0.14f))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text("全空", fontSize = 10.sp, color = c.primary)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(1.dp))
+                        val sub = listOfNotNull(
+                            "空 " + r.free.count { it } + " 节",
+                            r.capacity.takeIf { it.isNotBlank() && it != "0" }?.let { it + " 座" },
+                            note.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        Text(
+                            sub,
+                            fontSize = 10.sp,
+                            color = c.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    r.free.forEach { free ->
+                        Box(Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (free) c.primary else c.surfaceContainerHigh),
+                            )
+                        }
+                    }
+                }
             }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "共 " + rooms.size + " 间 · 只列有空的教室" +
+                    if (nowSlot >= 0) " · 当前第 " + (nowSlot + 1) + " 大节" else "",
+                fontSize = 11.sp,
+                color = c.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 4.dp),
+            )
         }
     }
-
-    Spacer(Modifier.height(10.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
-                .background(Color(0xFF5FB878).copy(alpha = 0.85f))
-        )
-        Spacer(Modifier.width(5.dp))
-        Text("空闲", fontSize = 10.sp, color = c.onBackgroundVariant)
-        Spacer(Modifier.width(14.dp))
-        Box(
-            Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
-                .background(c.surfaceContainerHigh)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text("有课", fontSize = 10.sp, color = c.onBackgroundVariant)
-    }
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "共 " + rooms.size + " 间 · 只列有空的教室",
-        fontSize = 11.sp,
-        color = c.onBackgroundVariant,
-    )
 }
 
 @Composable
