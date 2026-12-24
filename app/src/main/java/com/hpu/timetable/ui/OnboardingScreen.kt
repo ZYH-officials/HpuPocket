@@ -106,7 +106,7 @@ private val PAGES = listOf(
     GuidePage(
         icon = MiuixIcons.Symbol.EducationTraining,
         title = "你是哪一级？",
-        body = "只保留你入学后的学期，\n课表页和成绩页切换起来更清爽。",
+        body = "只保留你入学后的学期；\n选「无」则不筛选学期。",
     ),
     GuidePage(
         icon = MiuixIcons.Symbol.Edit,
@@ -139,8 +139,12 @@ fun OnboardingScreen(
     val pagerState = rememberPagerState { PAGES.size }
     val scope = rememberCoroutineScope()
     val yearOptions = remember { enrollYearOptions() }
+    val gradeChoices = remember { yearOptions + 0 }
     var enrollYear by remember {
-        mutableStateOf(Settings.enrollYear(ctx).takeIf { it > 0 } ?: currentAcademicStartYear())
+        val saved = Settings.enrollYear(ctx)
+        mutableStateOf(
+            if (saved > 0 || Settings.enrollYearSet(ctx)) saved else currentAcademicStartYear()
+        )
     }
     var source by remember { mutableStateOf(Settings.timetableSource(ctx)) }
     var nameMode by remember { mutableStateOf(Settings.nameMode(ctx)) }
@@ -261,14 +265,14 @@ fun OnboardingScreen(
                             Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            yearOptions.chunked(2).forEach { row ->
+                            gradeChoices.chunked(2).forEach { row ->
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     row.forEach { y ->
                                         ChoiceChip(
-                                            label = gradeLabel(y),
+                                            label = if (y == 0) "无" else gradeLabel(y),
                                             selected = y == enrollYear,
                                             onClick = {
                                                 enrollYear = y

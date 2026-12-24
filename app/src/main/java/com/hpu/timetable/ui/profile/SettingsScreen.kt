@@ -113,8 +113,10 @@ fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     var timetableSource by remember { mutableStateOf(Settings.timetableSource(ctx)) }
     val yearOptions = remember { enrollYearOptions() }
+    val yearItems = remember { yearOptions.map { gradeLabel(it) } + "无" }
     var enrollYear by remember {
-        mutableStateOf(Settings.enrollYear(ctx).takeIf { it > 0 } ?: currentAcademicStartYear())
+        val saved = Settings.enrollYear(ctx)
+        mutableStateOf(if (saved > 0 || Settings.enrollYearSet(ctx)) saved else 0)
     }
     var nameMode by remember { mutableStateOf(Settings.nameMode(ctx)) }
     var customName by remember { mutableStateOf(Settings.customName(ctx)) }
@@ -335,11 +337,12 @@ fun SettingsScreen(
                 )
                 OverlayDropdownPreference(
                     title = "入学年级",
-                    summary = "只显示该年级及之后的学期",
-                    items = yearOptions.map { gradeLabel(it) },
-                    selectedIndex = yearOptions.indexOf(enrollYear).coerceAtLeast(0),
+                    summary = if (enrollYear > 0) "只显示该年级及之后的学期" else "不筛选学期",
+                    items = yearItems,
+                    selectedIndex = yearOptions.indexOf(enrollYear)
+                        .let { if (enrollYear > 0 && it >= 0) it else yearItems.lastIndex },
                     onSelectedIndexChange = { i ->
-                        enrollYear = yearOptions.getOrElse(i) { enrollYear }
+                        enrollYear = if (i == yearItems.lastIndex) 0 else yearOptions.getOrElse(i) { 0 }
                         Settings.setEnrollYear(ctx, enrollYear)
                     },
                 )

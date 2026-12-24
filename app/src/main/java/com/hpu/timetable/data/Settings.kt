@@ -124,11 +124,17 @@ object Settings {
 
     // ---------- 入学年级 ----------
 
-    /** 入学年份，如 2026；0 表示未设置（不筛选学期） */
+    /** 入学年份，如 2026；0 表示不筛选（选「无」或未设置） */
     fun enrollYear(ctx: Context): Int = prefs(ctx).getInt("enroll_year", 0)
 
+    /** 是否主动选过（区分「还没选过」和明确选了「无」） */
+    fun enrollYearSet(ctx: Context): Boolean = prefs(ctx).getBoolean("enroll_year_set", false)
+
     fun setEnrollYear(ctx: Context, year: Int) {
-        prefs(ctx).edit().putInt("enroll_year", year).apply()
+        prefs(ctx).edit()
+            .putInt("enroll_year", year.coerceAtLeast(0))
+            .putBoolean("enroll_year_set", true)
+            .apply()
     }
 
     // ---------- 称呼 ----------
