@@ -54,6 +54,7 @@ import com.hpu.timetable.notify.Notify
 import com.hpu.timetable.notify.NotifyScheduler
 import com.hpu.timetable.notify.SchedulePlanner
 import com.hpu.timetable.update.ApkInstaller
+import com.hpu.timetable.update.ApkVerifier
 import com.hpu.timetable.update.UpdateChecker
 import com.hpu.timetable.update.UpdateDownloader
 import com.hpu.timetable.update.UpdateInfo
@@ -154,6 +155,11 @@ fun SettingsScreen(
             .onFailure { toast(ctx, "打不开浏览器") }
     }
 
+    // 参考 AutoJs6：只有界面在前台时才自动调起安装器；放在后台下完就停在「更新已就绪」，回来再点安装
+    fun hostResumed(): Boolean =
+        (ctx as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+            ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+
     fun cancelDownload() {
         downloadJob?.cancel()
         downloadJob = null
@@ -167,24 +173,48 @@ fun SettingsScreen(
         downloadInfo = info
         downloadVersion = info.version
         downloadDone = 0L
-        downloadTotal = 0L
+        downloadTotal = if (info.size > 0L) info.size else 0L
         downloadError = null
         readyApk = null
         downloading = true
         downloadJob = scope.launch {
             val result = UpdateDownloader.download(
-                ctx, info.url, "HpuPocket-" + info.version + ".apk",
-            ) { done, total ->
-                downloadDone = done
-                downloadTotal = total
-            }
-            downloading = false
+                ctx = ctx,
+                url = info.url,
+                fileName = "HpuPocket-" + info.version + ".apk",
+                onProgress = { done, total ->
+                    downloadDone = done
+                    downloadTotal = total
+                },
+                expectedSha256 = info.sha256,
+                expectedSize = info.size,
+            )
             result.onSuccess { file ->
-                readyApk = file
-                if (ApkInstaller.canInstall(ctx) && ApkInstaller.install(ctx, file)) {
-                    readyApk = null
-                }
+                downloading = false
+                // 下载器保证字节与 GitHub 摘要一致；安装前再核对包名、版本号和签名证书
+                ApkVerifier.verify(ctx, file, info)
+                    .onSuccess { meta ->
+                        com.hpu.timetable.AppLog.event("update", "verify ok vc=" + meta.versionCode)
+                        readyApk = file
+                        if (hostResumed() && ApkInstaller.canInstall(ctx) && ApkInstaller.install(ctx, file)) {
+                            readyApk = null
+                        }
+                    }
+                    .onFailure { e ->
+                        downloading = false
+                        if (e is CancellationException) throw e
+                        try {
+                            file.delete()
+                        } catch (_: Exception) {
+                        }
+                        com.hpu.timetable.AppLog.event(
+                            "update",
+                            "verify fail err=" + (e.message ?: e.javaClass.simpleName).take(80),
+                        )
+                        downloadError = e.message ?: "安装包校验失败"
+                    }
             }.onFailure { e ->
+                downloading = false
                 if (e !is CancellationException) {
                     downloadError = e.message ?: "下载失败"
                 }
@@ -662,9 +692,10 @@ fun SettingsScreen(
                 ArrowPreference(
                     title = "下载镜像",
                     summary = if (customMirrors.isEmpty()) {
-                        "内置 " + UpdateDownloader.builtInMirrors.size + " 个镜像，失败用官方"
+                        "内置 " + UpdateDownloader.builtInMirrors.size + " 个节点，自动测速 + 8 路并发"
                     } else {
-                        "自定义 " + customMirrors.size + " 个 + 内置 " + UpdateDownloader.builtInMirrors.size + " 个"
+                        "自定义 " + customMirrors.size + " 个 + 内置 " +
+                            UpdateDownloader.builtInMirrors.size + " 个，自动测速"
                     },
                     onClick = {
                         customMirrors = Settings.updateMirrors(ctx)
@@ -827,6 +858,14 @@ fun SettingsScreen(
                     color = MiuixTheme.colorScheme.primary,
                 )
             }
+            if (info.size > 0L) {
+                Text(
+                    "安装包 " + String.format(java.util.Locale.ROOT, "%.1f MB", info.size / 1048576.0) +
+                        if (info.sha256 != null) " · 下载后校验 SHA-256 与签名" else " · 下载后校验签名",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
             Text(
                 info.notes.trim().ifBlank { "更新内容见发行页" }.take(800),
                 fontSize = 13.sp,
@@ -842,10 +881,13 @@ fun SettingsScreen(
         val progress = if (downloadTotal > 0L) {
             (downloadDone.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f)
         } else 0f
-        val status = if (downloadTotal > 0L) {
-            "v" + downloadVersion + " · " + (progress * 100).toInt() + "%"
-        } else {
-            "v" + downloadVersion + " · " + String.format(java.util.Locale.ROOT, "%.1f MB", downloadDone / 1048576.0)
+        val status = when {
+            downloadTotal > 0L && downloadDone == 0L ->
+                "v" + downloadVersion + " · 正在并发测速选择最快镜像…"
+            downloadTotal > 0L ->
+                "v" + downloadVersion + " · " + (progress * 100).toInt() + "%"
+            else ->
+                "v" + downloadVersion + " · " + String.format(java.util.Locale.ROOT, "%.1f MB", downloadDone / 1048576.0)
         }
         MiuixAlertDialog(
             show = true,
@@ -877,14 +919,15 @@ fun SettingsScreen(
     }
 
     readyApk?.let { file ->
-        val canInstall = ApkInstaller.canInstall(ctx)
+        // 从系统授权页回来（ON_RESUME 让 bgTick 变化）时重新判断，直接显示「安装」
+        val canInstall = remember(file, bgTick) { ApkInstaller.canInstall(ctx) }
         MiuixAlertDialog(
             show = true,
-            title = "更新已下载",
+            title = "更新已就绪",
             summary = if (canInstall) {
-                "HpuPocket-" + downloadVersion + " 已下载完成"
+                "HpuPocket-" + downloadVersion + " 已下载完成，并通过完整性校验"
             } else {
-                "需要允许安装未知应用才能继续"
+                "已下载并通过校验；需要允许安装未知应用才能继续"
             },
             confirmText = if (canInstall) "安装" else "去授权",
             onConfirm = {
@@ -902,7 +945,7 @@ fun SettingsScreen(
     downloadError?.let { err ->
         MiuixAlertDialog(
             show = true,
-            title = "下载失败",
+            title = "更新未完成",
             summary = err + "\n可以改用浏览器下载",
             confirmText = "浏览器打开",
             onConfirm = {
@@ -919,7 +962,7 @@ fun SettingsScreen(
         MiuixAlertDialog(
             show = true,
             title = "更新下载镜像",
-            summary = "下载更新时先按顺序试镜像，都不行再用 GitHub 官方地址",
+            summary = "下载前并发测速选最快节点，8 路分段并行；失败自动换源，GitHub 官方兜底",
             confirmText = "添加",
             onConfirm = {
                 val v = mirrorInput.trim()
