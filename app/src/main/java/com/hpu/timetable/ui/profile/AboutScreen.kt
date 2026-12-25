@@ -66,6 +66,28 @@ private const val RELEASES_URL = "https://github.com/ZYH-officials/HpuPocket/rel
 private const val ISSUES_URL = "https://github.com/ZYH-officials/HpuPocket/issues"
 private const val LICENSE_URL = "https://github.com/ZYH-officials/HpuPocket/blob/main/LICENSE"
 private const val ZZUPOCKET_URL = "https://github.com/3beuml/ZZUPocket"
+private const val MIUIX_URL = "https://github.com/compose-miuix-ui/miuix"
+private const val HUAWEIPODS_URL = "https://github.com/Nshpiter/HuaweiPods"
+private const val MOBILEGH_URL = "https://github.com/sheep-programmer/mobilegh"
+private const val LIB_API_URL = "https://github.com/zhang-weiyu/hpu-lib-api"
+private const val RESERVE_SEAT_URL = "https://github.com/paidadadaxing98/HPU_ReserveSeat"
+private const val HITOKOTO_URL = "https://hitokoto.cn"
+
+private data class AboutCreditLink(
+    val title: String,
+    val summary: String,
+    val url: String,
+)
+
+private val ABOUT_CREDIT_LINKS = listOf(
+    AboutCreditLink("ZZUPocket", "协议与架构思路参考（MIT）", ZZUPOCKET_URL),
+    AboutCreditLink("Miuix", "界面组件与主题（Apache-2.0）", MIUIX_URL),
+    AboutCreditLink("HuaweiPods", "关于页版式与背景动效参考", HUAWEIPODS_URL),
+    AboutCreditLink("MobileGH", "更新下载与分段传输思路参考（LGPL-3.0）", MOBILEGH_URL),
+    AboutCreditLink("hpu-lib-api", "图书馆历史协议资料参考", LIB_API_URL),
+    AboutCreditLink("HPU_ReserveSeat", "图书馆公开前端资料参考", RESERVE_SEAT_URL),
+    AboutCreditLink("一言", "首页短句与分类内容服务", HITOKOTO_URL),
+)
 
 private const val HERO_SPACER_KEY = "aboutHeroSpacer"
 private val HERO_EXTRA_TOP = 40.dp
@@ -215,19 +237,27 @@ fun AboutScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                item(key = "aboutPrivacy") {
+                item(key = "aboutThanks") {
                     Column {
-                        AboutSectionTitle("数据与隐私")
+                        AboutSectionTitle("致谢")
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.defaultColors(),
                         ) {
+                            ABOUT_CREDIT_LINKS.forEach { link ->
+                                AboutLinkRow(
+                                    title = link.title,
+                                    summary = link.summary,
+                                    icon = MiuixIcons.Symbol.Link,
+                                    trailingIcon = MiuixIcons.Symbol.Link,
+                                    onClick = { uriHandler.openUri(link.url) },
+                                )
+                            }
                             BulletList(
                                 listOf(
-                                    "密码经系统 Keystore 加密，只存本机；可在登录页关闭记住密码",
-                                    "课表、成绩等缓存只存本机，没有自建服务器，不上传任何数据",
-                                    "退出登录清会话与缓存，卸载即全清",
-                                    "只读查询，不代替你提交任何操作",
+                                    "桌面小组件视觉参考拾光课程表",
+                                    "构建依赖：Jetpack Compose / AndroidX、OkHttp、Kotlin Coroutines、ZXing、Material Color Utilities",
+                                    "欢迎通过 Issues 反馈问题或提交 Pull Request；以上项目仅作依赖或参考",
                                 ),
                             )
                         }
@@ -242,35 +272,34 @@ fun AboutScreen(onBack: () -> Unit) {
                         ) {
                             BulletList(
                                 listOf(
-                                    "教务系统：课表、考试、成绩、空闲教室",
-                                    "实验平台：实验课表与上课地点，支持网页导入兜底",
-                                    "图书馆座位系统（seatlib.hpu.edu.cn）：空闲座位与预约记录，只读查询",
-                                    "作业平台 smartestu.cn（第三方）：待交作业，账号单独填写",
-                                    "一言 hitokoto.cn：首页短句，失败时用内置句",
+                                    "教务系统（学校 CAS）：课表、考试、成绩、空闲教室",
+                                    "实验平台：实验课表与上课地点，支持自动获取与网页导入",
+                                    "图书馆座位系统（seatlib.hpu.edu.cn）：座位状态、我的预约、历史与违约记录；写操作仅在最终确认后提交",
+                                    "微后勤：扫码登录后的宿舍余额与近 14 天用电记录",
+                                    "作业平台 smartestu.cn（第三方）：待提交作业，账号单独填写",
+                                    "GitHub Releases 与更新下载镜像：应用更新安装包",
+                                    "本仓库公开公告与一言 hitokoto.cn：公告和首页短句",
                                 ),
                             )
                         }
                     }
                 }
-                item(key = "aboutThanks") {
+                item(key = "aboutPrivacy") {
                     Column {
-                        AboutSectionTitle("致谢")
+                        AboutSectionTitle("数据与隐私")
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.defaultColors(),
                         ) {
-                            AboutLinkRow(
-                                title = "ZZUPocket",
-                                summary = "协议与架构思路参考（MIT）",
-                                icon = MiuixIcons.Symbol.Link,
-                                trailingIcon = MiuixIcons.Symbol.Link,
-                                onClick = { uriHandler.openUri(ZZUPOCKET_URL) },
-                            )
                             BulletList(
                                 listOf(
-                                    "桌面小组件视觉参考拾光课程表",
-                                    "关于页版式与背景动效参考 HuaweiPods（Apache-2.0）",
-                                    "构建于 Jetpack Compose、Miuix、OkHttp",
+                                    "学号密码仅在开启“记住密码”时经系统 Keystore 加密保存于本机",
+                                    "没有自建数据收集服务器；认证、查询与用户确认后的操作会直接提交到对应学校或第三方平台",
+                                    "图书馆预约及取消、返回、提前结束只在最终确认后按服务端状态单次提交；结果不明时先只读核验，不提供代签到",
+                                    "课表、成绩、座位与预约等缓存仅存本机；退出学校账号会清学校会话与课表缓存，独立的微后勤扫码会话会保留，可在电量页退出；卸载应用会清除全部本地数据",
+                                    "导出日志由用户主动触发，仅含脱敏事件，不含密码与原始响应",
+                                    "应用内更新访问 GitHub 或第三方下载镜像，仅获取公开安装包并校验摘要与签名",
+                                    "代码与文档以 AI 辅助开发为主，人工负责需求、核验与发布",
                                 ),
                             )
                         }
