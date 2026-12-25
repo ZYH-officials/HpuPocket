@@ -6,6 +6,7 @@ import com.hpu.timetable.data.HttpClients
 import com.hpu.timetable.data.auth.PersistCookieJar
 import com.hpu.timetable.data.auth.SessionExpiredException
 import com.hpu.timetable.data.catching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,12 +22,13 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * 图书馆座位系统（seatlib.hpu.edu.cn / libseat）只读客户端。
+ * 图书馆座位系统（seatlib.hpu.edu.cn / libseat）客户端：查询 + 用户最终确认的预约管理。
  *
  * 登录复用 App 的 CAS 会话：GET /remote/static/sso/login 会被带回 libseat 的 token，
  * 再 POST /rest/ssoAuth 换座位系统自己的 token + hmacKey；
  * 之后每个请求带 token 查询参数和 LibSign 的 HMAC 头。
- * 只实现查询接口，不包含 freeBook / cancel / leave 等写操作。
+ * 查询接口由 SessionGate 管理会话；freeBook 与当前部署开放的管理操作仅在用户最终确认后调用，
+ * 走独立的严格单次传输，不放入可重放的 SessionGate。暂离/续约受部署能力策略阻止。
  *
  * 调用方需要套 SessionGate.run(...) 处理 CAS 登录过期后的自动重登。
  */
@@ -50,6 +52,38 @@ class LibClient(private val ctx: Context) {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
+
+    /** 写请求专用：禁止 OkHttp 连接失败重试、重定向跟随与跨请求重放。 */
+    private val bookingClient: OkHttpClient = HttpClients.base.newBuilder()
+        .cookieJar(cookieJar)
+        .addNetworkInterceptor(OneShotAttemptInterceptor())
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val bookingExecutor = LibReservationHttpExecutor(
+        baseUrl = BASE.toHttpUrl(),
+        client = bookingClient,
+        responseParser = LibBookingResponseParser { LibParser.parseBookingResponseFields(it) },
+        userAgent = UA,
+        onSessionExpired = {
+            prefs.edit().remove("token").remove("hmac_key").apply()
+        },
+    )
+
+    private val managementExecutor = LibManagementHttpExecutor(
+        baseUrl = BASE.toHttpUrl(),
+        client = bookingClient,
+        responseParser = LibBookingResponseParser { LibParser.parseBookingResponseFields(it) },
+        userAgent = UA,
+        onSessionExpired = {
+            prefs.edit().remove("token").remove("hmac_key").apply()
+        },
+    )
 
     private fun token(): String = prefs.getString("token", "").orEmpty()
 
@@ -282,6 +316,93 @@ class LibClient(private val ctx: Context) {
             LibParser.parseViolations(json)
         }
     }
+
+    /** 只读：提交前检查当前预约设置是否要求验证码。 */
+    suspend fun fetchSettings(): Result<LibSettings> = withContext(Dispatchers.IO) {
+        catching {
+            LibParser.parseSettings(authedJson("GET", "/rest/v2/settings"))
+        }
+    }
+
+    /** 只读：点击座位后读取服务端可选开始时段，保留原生选项 id。 */
+    suspend fun fetchStartTimesForSeat(seatId: String, date: String): Result<List<LibTimeOption>> =
+        withContext(Dispatchers.IO) {
+            catching {
+                val json = authedJson("GET", LibReservationProtocol.startTimesPath(seatId, date))
+                LibParser.parseTimeOptions(json, "startTimes")
+            }
+        }
+
+    /** 只读：必须传服务端 startTimes 返回的原生 id，不能由展示时间自行换算。 */
+    suspend fun fetchEndTimesForSeat(
+        seatId: String,
+        date: String,
+        startOptionId: String,
+    ): Result<List<LibTimeOption>> = withContext(Dispatchers.IO) {
+        catching {
+            val json = authedJson(
+                "GET",
+                LibReservationProtocol.endTimesPath(seatId, date, startOptionId),
+            )
+            LibParser.parseTimeOptions(json, "endTimes")
+        }
+    }
+
+    /** 只读：续约结束时间必须使用服务端 timeExtend 返回的原生 id。 */
+    suspend fun fetchRenewOptions(reservationId: String): Result<List<LibTimeOption>> =
+        withContext(Dispatchers.IO) {
+            catching {
+                val json = authedJson(
+                    "GET",
+                    LibReservationManagementProtocol.renewOptionsPath(reservationId),
+                    mapOf("id" to reservationId),
+                )
+                LibParser.parseTimeOptions(json, "endTimes")
+            }
+        }
+
+    /**
+     * 用户最终确认后的唯一写入口。每次调用最多发送一次 POST，绝不重试或跟随重定向。
+     * 会话过期只清除 token 并返回 SessionExpired，由界面要求用户重新确认。
+     */
+    suspend fun submitReservation(
+        request: LibBookingRequest,
+        prerequisites: LibBookingPrerequisites,
+    ): LibSubmitOutcome =
+        withContext(Dispatchers.IO) {
+            if (prerequisites.captchaRequired) {
+                return@withContext LibSubmitOutcome.NotSent("预约系统要求验证码，未发送预约请求")
+            }
+            val token = try {
+                ensureToken(force = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return@withContext LibSubmitOutcome.NotSent(
+                    if (error is SessionExpiredException) "登录已过期，尚未提交预约"
+                    else error.message?.takeIf { it.isNotBlank() } ?: "未能取得图书馆会话，尚未提交预约"
+                )
+            }
+            bookingExecutor.submit(token, hmacKey(), request, prerequisites, authid = "")
+        }
+
+    /**
+     * 最终确认后的管理写入口。只使用预检已经取得的 token；token 缺失直接不发送，
+     * 发送后过期也绝不在本方法内重新登录或重放。
+     */
+    suspend fun submitManagement(request: LibManagementRequest): LibSubmitOutcome =
+        withContext(Dispatchers.IO) {
+            if (!LibReservationDeploymentPolicy.allows(request.operation)) {
+                return@withContext LibSubmitOutcome.NotSent(
+                    LibReservationDeploymentPolicy.unavailableMessage(request.operation)
+                )
+            }
+            val savedToken = token()
+            if (savedToken.isBlank()) {
+                return@withContext LibSubmitOutcome.NotSent("登录已过期，未发送操作，请刷新后重新确认")
+            }
+            managementExecutor.execute(savedToken, hmacKey(), request)
+        }
 
     /** 公告是公开接口，不需要 token；返回原始 HTML 文本 */
     suspend fun fetchAnnounce(): Result<String> = withContext(Dispatchers.IO) {

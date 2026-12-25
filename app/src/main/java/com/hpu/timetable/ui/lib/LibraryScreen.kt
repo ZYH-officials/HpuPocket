@@ -1,6 +1,7 @@
 package com.hpu.timetable.ui.lib
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,11 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,14 +53,33 @@ import com.hpu.timetable.data.auth.ReloginCooldownException
 import com.hpu.timetable.data.auth.SessionExpiredException
 import com.hpu.timetable.data.auth.SessionGate
 import com.hpu.timetable.data.lib.LibClient
+import com.hpu.timetable.data.lib.LibCampusReservationManagementGateway
+import com.hpu.timetable.data.lib.LibCampusReservationGateway
 import com.hpu.timetable.data.lib.LibFilters
 import com.hpu.timetable.data.lib.LibHistory
 import com.hpu.timetable.data.lib.LibLayout
+import com.hpu.timetable.data.lib.LibManagementGuard
+import com.hpu.timetable.data.lib.LibManagementGuardState
+import com.hpu.timetable.data.lib.LibManagementOperation
+import com.hpu.timetable.data.lib.LibManagementOutcome
+import com.hpu.timetable.data.lib.LibManagementSelection
+import com.hpu.timetable.data.lib.LibManagementState
 import com.hpu.timetable.data.lib.LibReservation
+import com.hpu.timetable.data.lib.LibReservationController
+import com.hpu.timetable.data.lib.LibReservationManagementController
+import com.hpu.timetable.data.lib.LibReservationManagementProtocol
+import com.hpu.timetable.data.lib.LibReservationOutcome
+import com.hpu.timetable.data.lib.LibReservationState
 import com.hpu.timetable.data.lib.LibRoomStats
 import com.hpu.timetable.data.lib.LibSeat
+import com.hpu.timetable.data.lib.LibSharedPrefsManagementStore
+import com.hpu.timetable.data.lib.LibSharedPrefsSubmissionStore
+import com.hpu.timetable.data.lib.LibSubmissionGuard
+import com.hpu.timetable.data.lib.LibSubmissionGuardState
+import com.hpu.timetable.data.lib.LibTimeOption
 import com.hpu.timetable.data.lib.LibUser
 import com.hpu.timetable.data.lib.LibViolation
+import com.hpu.timetable.ui.MiuixAlertDialog
 import com.hpu.timetable.ui.MiuixPageScaffold
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -68,6 +93,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Power
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -78,12 +104,41 @@ private data class MineBundle(
     val violations: List<LibViolation>,
 )
 
-/** 图书馆只读页：空闲座位查询 + 我的预约/历史/违约 */
+/** 进入阅览室时冻结的“阅览室 + 日期”快照，防止切日期后旧座位图串入。 */
+private data class RoomView(
+    val room: LibRoomStats,
+    val date: String,
+)
+
+/** 图书馆页：空闲座位查询、用户最终确认的新建预约 + 我的预约/历史/违约 */
 @Composable
 fun LibraryScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val c = MiuixTheme.colorScheme
     val lib = remember { LibClient(ctx) }
+    val scope = rememberCoroutineScope()
+    val reservationStore = remember(ctx) { LibSharedPrefsSubmissionStore(ctx) }
+    val reservationGateway = remember(ctx, lib) { LibCampusReservationGateway(ctx, lib) }
+    val reservationController = remember(reservationGateway, reservationStore) {
+        LibReservationController(reservationGateway, reservationStore)
+    }
+    val managementStore = remember(ctx) { LibSharedPrefsManagementStore(ctx) }
+    val managementGateway = remember(ctx, lib) { LibCampusReservationManagementGateway(ctx, lib) }
+    val managementController = remember(managementGateway, managementStore) {
+        LibReservationManagementController(managementGateway, managementStore)
+    }
+    var bookingState by remember(reservationController) { mutableStateOf(reservationController.state) }
+    var managementState by remember(managementController) { mutableStateOf(managementController.state) }
+    var bookingDialogOpen by remember { mutableStateOf(false) }
+    DisposableEffect(reservationController) {
+        reservationController.onStateChanged = { bookingState = it }
+        onDispose { reservationController.onStateChanged = null }
+    }
+    DisposableEffect(managementController) {
+        managementController.onStateChanged = { managementState = it }
+        onDispose { managementController.onStateChanged = null }
+    }
     var tab by remember { mutableIntStateOf(0) }
 
     var filters by remember { mutableStateOf<LibFilters?>(null) }
@@ -94,9 +149,10 @@ fun LibraryScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
 
-    var detailRoom by remember { mutableStateOf<LibRoomStats?>(null) }
+    var detailRoom by remember { mutableStateOf<RoomView?>(null) }
     var seatFilter by remember { mutableIntStateOf(0) }
     var layout by remember { mutableStateOf<LibLayout?>(null) }
+    var layoutSnapshot by remember { mutableStateOf<RoomView?>(null) }
     var layoutLoading by remember { mutableStateOf(false) }
     var layoutError by remember { mutableStateOf<String?>(null) }
     var layoutTick by remember { mutableIntStateOf(0) }
@@ -109,6 +165,8 @@ fun LibraryScreen(onBack: () -> Unit) {
     var violations by remember { mutableStateOf<List<LibViolation>>(emptyList()) }
     var mineTick by remember { mutableIntStateOf(0) }
     var mineLoaded by remember { mutableStateOf(false) }
+    var verifiedGuardAt by remember { mutableStateOf<Long?>(null) }
+    var verifiedManagementGuardAt by remember { mutableStateOf<Long?>(null) }
 
     fun errText(e: Throwable): String = when (e) {
         is ReloginCooldownException -> "刚重登过，" + e.waitSeconds + " 秒后再试"
@@ -119,6 +177,7 @@ fun LibraryScreen(onBack: () -> Unit) {
     // 场馆/日期 → 阅览室概况
     LaunchedEffect(tick, buildingId, date) {
         if (buildingId == null || date == null) {
+            rooms = null
             loading = true
             error = null
             SessionGate.run(ctx, allowLogin = true, notifyGlobal = false) {
@@ -139,25 +198,40 @@ fun LibraryScreen(onBack: () -> Unit) {
             }
             return@LaunchedEffect
         }
+        val targetBuilding = buildingId!!
+        val targetDate = date!!
+        rooms = null
         loading = true
         error = null
         SessionGate.run(ctx, allowLogin = true, notifyGlobal = false) {
-            lib.fetchRoomStats(buildingId!!, date!!).getOrThrow()
-        }.onSuccess { rooms = it }.onFailure { e -> error = errText(e) }
-        loading = false
+            lib.fetchRoomStats(targetBuilding, targetDate).getOrThrow()
+        }.onSuccess { result ->
+            if (buildingId == targetBuilding && date == targetDate) rooms = result
+        }.onFailure { e ->
+            if (buildingId == targetBuilding && date == targetDate) error = errText(e)
+        }
+        if (buildingId == targetBuilding && date == targetDate) loading = false
     }
 
     // 座位图
-    LaunchedEffect(detailRoom?.roomId, layoutTick) {
-        val room = detailRoom ?: return@LaunchedEffect
-        val d = date ?: LocalDate.now().toString()
+    LaunchedEffect(detailRoom, layoutTick) {
+        val target = detailRoom ?: return@LaunchedEffect
+        val d = target.date
         layoutLoading = true
         layoutError = null
         layout = null
+        layoutSnapshot = null
         SessionGate.run(ctx, allowLogin = true, notifyGlobal = false) {
-            lib.fetchLayout(room.roomId, d, layoutBeginMinutes(d)).getOrThrow()
-        }.onSuccess { layout = it }.onFailure { e -> layoutError = errText(e) }
-        layoutLoading = false
+            lib.fetchLayout(target.room.roomId, d, layoutBeginMinutes(d)).getOrThrow()
+        }.onSuccess { loaded ->
+            if (detailRoom == target) {
+                layout = loaded
+                layoutSnapshot = target
+            }
+        }.onFailure { e ->
+            if (detailRoom == target) layoutError = errText(e)
+        }
+        if (detailRoom == target) layoutLoading = false
     }
 
     // 我的预约 / 历史 / 违约
@@ -177,16 +251,50 @@ fun LibraryScreen(onBack: () -> Unit) {
             history = b.history
             violations = b.violations
             mineLoaded = true
-        }.onFailure { e -> mineError = errText(e) }
+            verifiedGuardAt = reservationController.state.guard?.recordedAt
+            verifiedManagementGuardAt = managementController.state.guard?.recordedAt
+        }.onFailure { e ->
+            mineError = errText(e)
+            verifiedGuardAt = null
+            verifiedManagementGuardAt = null
+        }
         mineLoading = false
     }
 
-    val busy = if (detailRoom != null) layoutLoading else if (tab == 0) loading else mineLoading
+    val busy = bookingState.submitting || managementState.submitting ||
+        if (detailRoom != null) layoutLoading else if (tab == 0) loading else mineLoading
+
+    fun openMineForVerification() {
+        if (!bookingState.submitting && !managementState.submitting) {
+            bookingDialogOpen = false
+            reservationController.clearOutcome()
+            reservationController.dismissSelection()
+            managementController.clearOutcome()
+            managementController.dismiss()
+            detailRoom = null
+            layout = null
+            layoutSnapshot = null
+            layoutError = null
+            tab = 1
+            mineTick++
+        }
+    }
 
     MiuixPageScaffold(
-        title = detailRoom?.room?.ifBlank { "座位图" } ?: "图书馆",
+        title = detailRoom?.room?.room?.ifBlank { "座位图" } ?: "图书馆",
         onBack = {
-            if (detailRoom != null) detailRoom = null else onBack()
+            if (!bookingState.submitting && !managementState.submitting) {
+                if (detailRoom != null) {
+                    reservationController.dismissSelection()
+                    bookingDialogOpen = false
+                    detailRoom = null
+                    layout = null
+                    layoutSnapshot = null
+                    layoutError = null
+                } else {
+                    onBack()
+                }
+            }
         },
         actions = {
             IconButton(
@@ -210,9 +318,12 @@ fun LibraryScreen(onBack: () -> Unit) {
             }
         },
     ) { padding, scrollMod ->
-        val room = detailRoom
-        if (room != null) {
-            val allSeats = layout?.seats.orEmpty()
+        val roomView = detailRoom
+        if (roomView != null) {
+            val room = roomView.room
+            val layoutReady = layoutSnapshot == roomView && layout != null &&
+                !layoutLoading && layoutError == null
+            val allSeats = if (layoutReady) layout?.seats.orEmpty() else emptyList()
             val shownSeats = when (seatFilter) {
                 1 -> allSeats.filter { it.window }
                 2 -> allSeats.filter { it.power }
@@ -220,6 +331,7 @@ fun LibraryScreen(onBack: () -> Unit) {
                 else -> allSeats
             }
             val hasAttrs = allSeats.any { it.window || it.power || it.computer }
+            val hasLocalOnly = allSeats.any { it.local }
             Column(
                 Modifier
                     .fillMaxSize()
@@ -232,14 +344,14 @@ fun LibraryScreen(onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Text(
-                            room.room.ifBlank { "阅览室" },
+                            room.room.ifBlank { "阅览室" } + " · " + shortDateLabel(roomView.date),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Medium,
                             color = c.onSurface,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            if (layout != null) {
+                            if (layoutReady) {
                                 floorPrefix(room.floor) + "空闲 " +
                                     shownSeats.count { it.available } + " / 共 " + shownSeats.size + " 座"
                             } else {
@@ -250,15 +362,35 @@ fun LibraryScreen(onBack: () -> Unit) {
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LegendDot("空闲", c.primary.copy(alpha = 0.16f), c.primary)
-                            LegendDot("暂离", c.secondaryContainer, c.onSecondaryContainer)
-                            LegendDot("占用", c.surfaceContainerHigh, c.onSurfaceVariantSummary)
-                            LegendDot("停用", c.surfaceContainerHigh, c.disabledOnSurface)
+                            LegendDot("空闲", SeatVisualState.FREE)
+                            LegendDot("暂离", SeatVisualState.AWAY)
+                            LegendDot("占用", SeatVisualState.OCCUPIED)
+                            LegendDot("停用", SeatVisualState.DISABLED)
+                            if (hasLocalOnly) LegendDot("馆内", SeatVisualState.LOCAL)
                         }
                     }
+                }
+                bookingState.guard?.let { guard ->
+                    Spacer(Modifier.height(10.dp))
+                    UncertainGuardCard(
+                        guard = guard,
+                        canClear = false,
+                        onQuery = { openMineForVerification() },
+                        onClear = {},
+                    )
+                }
+                managementState.guard?.let { guard ->
+                    Spacer(Modifier.height(10.dp))
+                    ManagementGuardCard(
+                        guard = guard,
+                        canClear = false,
+                        onQuery = { openMineForVerification() },
+                        onClear = {},
+                    )
                 }
                 if (hasAttrs) {
                     Spacer(Modifier.height(8.dp))
@@ -273,12 +405,29 @@ fun LibraryScreen(onBack: () -> Unit) {
                 when {
                     layoutLoading -> LoadingRow("正在读取座位图…")
                     layoutError != null -> NoticeCard("座位图读取失败", layoutError ?: "") { layoutTick++ }
-                    layout == null || allSeats.isEmpty() ->
+                    !layoutReady || layout == null || allSeats.isEmpty() ->
                         NoticeCard("暂无座位信息", "这个阅览室当天没有座位图") { layoutTick++ }
                     shownSeats.isEmpty() -> EmptyCard("没有符合条件的座位")
                     else -> {
                         Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                            ChunkedSeatGrid(shownSeats)
+                            ChunkedSeatGrid(
+                                seats = shownSeats,
+                                bookingEnabled = bookingState.guard == null &&
+                                    managementState.guard == null &&
+                                    !bookingState.submitting && !managementState.submitting,
+                                onSeatClick = { seat ->
+                                    bookingDialogOpen = true
+                                    scope.launch {
+                                        reservationController.selectSeat(
+                                            seat = seat,
+                                            roomId = room.roomId,
+                                            roomName = room.room,
+                                            floor = room.floor,
+                                            date = roomView.date,
+                                        )
+                                    }
+                                },
+                            )
                         }
                         if (hasAttrs) {
                             Spacer(Modifier.height(10.dp))
@@ -286,7 +435,8 @@ fun LibraryScreen(onBack: () -> Unit) {
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "仅查看座位状态，不支持预约",
+                            "点选可预约空闲座位选择时段；只有最终确认后才会提交预约" +
+                                if (hasLocalOnly) "，馆内触屏机专属座位不可在线预约" else "",
                             fontSize = 11.sp,
                             color = c.onSurfaceVariantSummary,
                             textAlign = TextAlign.Center,
@@ -311,6 +461,26 @@ fun LibraryScreen(onBack: () -> Unit) {
                     TabChip("我的预约", tab == 1, { tab = 1 }, Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(10.dp))
+                bookingState.guard?.let { guard ->
+                    UncertainGuardCard(
+                        guard = guard,
+                        canClear = tab == 1 && mineLoaded && !mineLoading &&
+                            verifiedGuardAt == guard.recordedAt,
+                        onQuery = { openMineForVerification() },
+                        onClear = { reservationController.acknowledgeUncertainGuard() },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                managementState.guard?.let { guard ->
+                    ManagementGuardCard(
+                        guard = guard,
+                        canClear = tab == 1 && mineLoaded && !mineLoading &&
+                            verifiedManagementGuardAt == guard.recordedAt,
+                        onQuery = { openMineForVerification() },
+                        onClear = { managementController.acknowledgeGuard() },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (tab == 0) {
                     Card(Modifier.fillMaxWidth()) {
                         val buildings = filters?.buildings.orEmpty()
@@ -322,7 +492,18 @@ fun LibraryScreen(onBack: () -> Unit) {
                                 selectedIndex = buildings.indexOfFirst { it.id == buildingId }.coerceAtLeast(0),
                                 enabled = buildings.isNotEmpty(),
                                 onSelectedIndexChange = { i ->
-                                    buildings.getOrNull(i)?.let { buildingId = it.id }
+                                    buildings.getOrNull(i)?.let { selected ->
+                                        if (selected.id != buildingId) {
+                                            reservationController.dismissSelection()
+                                            bookingDialogOpen = false
+                                            buildingId = selected.id
+                                            rooms = null
+                                            detailRoom = null
+                                            layout = null
+                                            layoutSnapshot = null
+                                            layoutError = null
+                                        }
+                                    }
                                 },
                             )
                             OverlayDropdownPreference(
@@ -331,7 +512,18 @@ fun LibraryScreen(onBack: () -> Unit) {
                                 selectedIndex = dates.indexOfFirst { it == date }.coerceAtLeast(0),
                                 enabled = dates.isNotEmpty(),
                                 onSelectedIndexChange = { i ->
-                                    dates.getOrNull(i)?.let { date = it }
+                                    dates.getOrNull(i)?.let { selected ->
+                                        if (selected != date) {
+                                            reservationController.dismissSelection()
+                                            bookingDialogOpen = false
+                                            date = selected
+                                            rooms = null
+                                            detailRoom = null
+                                            layout = null
+                                            layoutSnapshot = null
+                                            layoutError = null
+                                        }
+                                    }
                                 },
                             )
                         }
@@ -363,8 +555,17 @@ fun LibraryScreen(onBack: () -> Unit) {
                                 }
                                 list.forEach { r ->
                                     RoomCard(r) {
-                                        seatFilter = 0
-                                        detailRoom = r
+                                        val snapshotDate = date
+                                        if (snapshotDate != null) {
+                                            reservationController.dismissSelection()
+                                            bookingDialogOpen = false
+                                            seatFilter = 0
+                                            layout = null
+                                            layoutSnapshot = null
+                                            layoutError = null
+                                            layoutLoading = true
+                                            detailRoom = RoomView(r, snapshotDate)
+                                        }
                                     }
                                 }
                             }
@@ -393,8 +594,22 @@ fun LibraryScreen(onBack: () -> Unit) {
                             if (current.isEmpty()) {
                                 EmptyCard("当前没有有效预约")
                             } else {
+                                val managementEnabled = managementState.guard == null &&
+                                    bookingState.guard == null &&
+                                    !managementState.submitting && !bookingState.submitting &&
+                                    !mineLoading
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    current.forEach { CurrentReservationCard(it) }
+                                    current.forEach { reservation ->
+                                        CurrentReservationCard(
+                                            r = reservation,
+                                            actionsEnabled = managementEnabled,
+                                            onAction = { operation ->
+                                                scope.launch {
+                                                    managementController.begin(reservation, operation)
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
@@ -438,6 +653,686 @@ fun LibraryScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    if (bookingDialogOpen && bookingState.seat != null) {
+        if (bookingState.awaitingConfirmation) {
+            BookingConfirmDialog(
+                state = bookingState,
+                onReturn = { reservationController.returnToSelection() },
+                onDismissRequest = {
+                    if (!bookingState.submitting) reservationController.returnToSelection()
+                },
+                onConfirm = {
+                    if (!bookingState.submitting) {
+                        scope.launch {
+                            val outcome = reservationController.confirm()
+                            bookingDialogOpen = false
+                            if (outcome is LibReservationOutcome.Submitted) {
+                                layoutTick++
+                                mineTick++
+                            }
+                        }
+                    }
+                },
+            )
+        } else {
+            BookingTimeDialog(
+                state = bookingState,
+                onStartSelected = { option ->
+                    scope.launch { reservationController.chooseStart(option) }
+                },
+                onEndSelected = { option -> reservationController.chooseEnd(option) },
+                onRetryStart = { scope.launch { reservationController.retryStartTimes() } },
+                onRetryEnd = { scope.launch { reservationController.retryEndTimes() } },
+                onNext = { reservationController.beginConfirmation() },
+                onDismissRequest = {
+                    if (!bookingState.submitting) {
+                        reservationController.dismissSelection()
+                        bookingDialogOpen = false
+                    }
+                },
+            )
+        }
+    }
+
+    managementState.selection?.let { selection ->
+        if (managementState.awaitingConfirmation) {
+            ManagementConfirmDialog(
+                state = managementState,
+                selection = selection,
+                onReturn = { managementController.returnToSelection() },
+                onDismissRequest = {
+                    if (!managementState.submitting) managementController.returnToSelection()
+                },
+                onConfirm = {
+                    if (!managementState.submitting) {
+                        scope.launch {
+                            val outcome = managementController.confirm()
+                            if (outcome is LibManagementOutcome.Succeeded) {
+                                tick++
+                                mineTick++
+                                layoutTick++
+                            }
+                        }
+                    }
+                },
+            )
+        } else {
+            ManagementRenewOptionsDialog(
+                selection = selection,
+                submitting = managementState.submitting,
+                onSelect = { option -> managementController.chooseRenewOption(option) },
+                onRetry = { scope.launch { managementController.retryRenewOptions() } },
+                onDismissRequest = {
+                    if (!managementState.submitting) managementController.dismiss()
+                },
+            )
+        }
+    }
+
+    bookingState.lastOutcome?.let { outcome ->
+        when (outcome) {
+            LibReservationOutcome.AlreadySubmitting -> Unit
+            is LibReservationOutcome.Submitted -> MiuixAlertDialog(
+                show = true,
+                title = "预约成功",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { reservationController.clearOutcome() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibReservationOutcome.BusinessFailure -> MiuixAlertDialog(
+                show = true,
+                title = "预约失败",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { reservationController.clearOutcome() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibReservationOutcome.NotSubmitted -> MiuixAlertDialog(
+                show = true,
+                title = "未提交预约",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { reservationController.clearOutcome() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibReservationOutcome.NeedsReconfirm -> MiuixAlertDialog(
+                show = true,
+                title = "需要重新确认",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { reservationController.clearOutcome() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibReservationOutcome.CaptchaRequired -> MiuixAlertDialog(
+                show = true,
+                title = "需要人工验证",
+                summary = outcome.message,
+                confirmText = "打开官网",
+                onConfirm = {
+                    reservationController.clearOutcome()
+                    uriHandler.openUri("https://seatlib.hpu.edu.cn/libseat/#/login")
+                },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = "关闭",
+            )
+            is LibReservationOutcome.Uncertain -> MiuixAlertDialog(
+                show = true,
+                title = "提交结果不确定",
+                summary = outcome.message + "\n\n已阻止重复提交。请只读查询“我的预约”核验；解除拦截前不会再次发送预约请求。",
+                confirmText = "查询我的预约",
+                onConfirm = { openMineForVerification() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = "稍后处理",
+            )
+            is LibReservationOutcome.BlockedByGuard -> MiuixAlertDialog(
+                show = true,
+                title = "上次预约待核验",
+                summary = "有一条提交结果尚未核验。请只读查询“我的预约”，确认后在页面中手动解除拦截。",
+                confirmText = "查询我的预约",
+                onConfirm = { openMineForVerification() },
+                onDismissRequest = { reservationController.clearOutcome() },
+                dismissText = "关闭",
+            )
+        }
+    }
+
+    managementState.lastOutcome?.let { outcome ->
+        when (outcome) {
+            LibManagementOutcome.AlreadySubmitting -> Unit
+            is LibManagementOutcome.Succeeded -> MiuixAlertDialog(
+                show = true,
+                title = outcome.operation.title + "成功",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { managementController.clearOutcome() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibManagementOutcome.BusinessFailure -> MiuixAlertDialog(
+                show = true,
+                title = outcome.operation.title + "失败",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { managementController.clearOutcome() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibManagementOutcome.NotSent -> MiuixAlertDialog(
+                show = true,
+                title = "未提交操作",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { managementController.clearOutcome() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibManagementOutcome.NeedsReconfirm -> MiuixAlertDialog(
+                show = true,
+                title = "需要重新确认",
+                summary = outcome.message,
+                confirmText = "知道了",
+                onConfirm = { managementController.clearOutcome() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = null,
+            )
+            is LibManagementOutcome.Uncertain -> MiuixAlertDialog(
+                show = true,
+                title = "操作结果不确定",
+                summary = outcome.message +
+                    "\n\n已阻止重复操作。请只读查询“我的预约”核验；解除拦截前不会再次发送管理操作或预约请求。",
+                confirmText = "查询我的预约",
+                onConfirm = { openMineForVerification() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = "稍后处理",
+            )
+            is LibManagementOutcome.BlockedByGuard -> MiuixAlertDialog(
+                show = true,
+                title = "上次操作待核验",
+                summary = "有一条操作结果尚未核验。请只读查询“我的预约”，确认后在页面中手动解除拦截。",
+                confirmText = "查询我的预约",
+                onConfirm = { openMineForVerification() },
+                onDismissRequest = { managementController.clearOutcome() },
+                dismissText = "关闭",
+            )
+        }
+    }
+}
+
+@Composable
+private fun UncertainGuardCard(
+    guard: LibSubmissionGuard,
+    canClear: Boolean,
+    onQuery: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val r = guard.request
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(
+                if (guard.state == LibSubmissionGuardState.IN_FLIGHT) "上次预约提交尚未确认"
+                else "上次预约结果待核验",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onSurface,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                shortDateLabel(r.date) + " · " + floorPrefix(r.floor) + r.roomName +
+                    " · 座位 " + r.seatNumber + " · " + r.startLabel + " – " + r.endLabel,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            if (guard.message.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(guard.message, fontSize = 12.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "为避免重复预约，解除拦截前不会再次发送预约请求。请先只读查询“我的预约”核验。",
+                fontSize = 11.sp,
+                lineHeight = 17.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text(
+                    if (canClear) "重新查询我的预约" else "查询我的预约",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onQuery)
+                        .padding(vertical = 4.dp),
+                )
+                if (canClear) {
+                    Text(
+                        "已核对，解除提交拦截",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClear)
+                            .padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagementGuardCard(
+    guard: LibManagementGuard,
+    canClear: Boolean,
+    onQuery: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val r = guard.request
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(
+                if (guard.state == LibManagementGuardState.IN_FLIGHT) "上次操作尚未确认"
+                else "上次操作结果待核验",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.onSurface,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                r.operation.title + " · " + shortDateLabel(r.date) + " · " + r.begin + " – " + r.end,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            val target = r.location.ifBlank {
+                if (r.seatNumber.isNotBlank()) "座位 " + r.seatNumber else "预约 " + r.reservationId
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(target, fontSize = 12.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
+            if (r.operation == LibManagementOperation.RENEW && r.renewEndLabel.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "续约至 " + r.renewEndLabel,
+                    fontSize = 12.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            }
+            if (guard.message.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(guard.message, fontSize = 12.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "为避免重复操作，解除拦截前不会再次发送管理操作或预约请求。请先只读查询“我的预约”核验。",
+                fontSize = 11.sp,
+                lineHeight = 17.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text(
+                    if (canClear) "重新查询我的预约" else "查询我的预约",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onQuery)
+                        .padding(vertical = 4.dp),
+                )
+                if (canClear) {
+                    Text(
+                        "已核对，解除操作拦截",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClear)
+                            .padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagementRenewOptionsDialog(
+    selection: LibManagementSelection,
+    submitting: Boolean,
+    onSelect: (LibTimeOption) -> Unit,
+    onRetry: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val r = selection.reservation
+    MiuixAlertDialog(
+        show = true,
+        title = "选择续约时间",
+        summary = reservationTargetSummary(r),
+        confirmText = "关闭",
+        onConfirm = onDismissRequest,
+        dismissText = null,
+        onDismissRequest = onDismissRequest,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "以下时间由图书馆系统返回，请选择续约后的结束时间。",
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = c.onSurfaceVariantSummary,
+            )
+            when {
+                selection.loadingRenewOptions -> LoadingRow("正在读取可续约时间…")
+                selection.renewOptionsError != null -> DialogRetryMessage(
+                    message = selection.renewOptionsError,
+                    onRetry = onRetry,
+                )
+                selection.renewOptions.isEmpty() -> DialogHint("暂无可续约时间")
+                else -> TimeOptionGrid(
+                    options = selection.renewOptions,
+                    selected = selection.selectedRenewOption,
+                    enabled = { option ->
+                        !submitting && option.id.isNotBlank() && option.submissionValue != "-1" &&
+                            option.label != "现在"
+                    },
+                    onSelect = onSelect,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagementConfirmDialog(
+    state: LibManagementState,
+    selection: LibManagementSelection,
+    onReturn: () -> Unit,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val r = selection.reservation
+    val op = selection.operation
+    MiuixAlertDialog(
+        show = true,
+        title = managementConfirmTitle(op),
+        summary = "请核对本次操作的对象和结果。",
+        confirmText = if (state.submitting) "提交中…" else managementConfirmButton(op),
+        onConfirm = onConfirm,
+        dismissText = if (state.submitting) null else if (op == LibManagementOperation.RENEW) "返回修改" else "取消",
+        onDismissClick = onReturn,
+        onDismissRequest = onDismissRequest,
+        danger = op == LibManagementOperation.CANCEL || op == LibManagementOperation.END,
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ConfirmRow("操作", op.title)
+            ConfirmRow("座位", reservationLocationText(r))
+            ConfirmRow("日期", shortDateLabel(r.date))
+            ConfirmRow("时段", listOf(r.begin, r.end).filter { it.isNotBlank() }.joinToString(" – "))
+            if (op == LibManagementOperation.RENEW) {
+                ConfirmRow("续约至", selection.selectedRenewOption?.label.orEmpty())
+            }
+            Spacer(Modifier.height(2.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.surfaceContainerHigh)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    managementConfirmNotice(op),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            }
+            if (state.submitting) {
+                LoadingRow("正在核验并提交一次操作，请勿重复点击…")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookingTimeDialog(
+    state: LibReservationState,
+    onStartSelected: (LibTimeOption) -> Unit,
+    onEndSelected: (LibTimeOption) -> Unit,
+    onRetryStart: () -> Unit,
+    onRetryEnd: () -> Unit,
+    onNext: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    val seat = state.seat
+    val summary = listOf(
+        shortDateLabel(state.date),
+        floorPrefix(state.floor) + state.roomName.ifBlank { "阅览室" },
+        "座位 " + seat?.number.orEmpty(),
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+    MiuixAlertDialog(
+        show = true,
+        title = "选择预约时段",
+        summary = summary,
+        confirmText = "下一步",
+        onConfirm = onNext,
+        dismissText = "取消",
+        onDismissRequest = onDismissRequest,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text("开始时间", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.onSurfaceVariantSummary)
+            when {
+                state.startLoading -> LoadingRow("正在读取开始时间…")
+                state.startError != null -> DialogRetryMessage(
+                    message = state.startError,
+                    onRetry = onRetryStart,
+                )
+                state.startOptions.isEmpty() -> DialogHint("暂无可选开始时间")
+                else -> TimeOptionGrid(
+                    options = state.startOptions,
+                    selected = state.selectedStart,
+                    enabled = { it.submissionValue != null },
+                    onSelect = onStartSelected,
+                )
+            }
+
+            if (state.selectedStart != null) {
+                Spacer(Modifier.height(2.dp))
+                Text("结束时间", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.onSurfaceVariantSummary)
+                when {
+                    state.endLoading -> LoadingRow("正在读取结束时间…")
+                    state.endError != null -> DialogRetryMessage(
+                        message = state.endError,
+                        onRetry = onRetryEnd,
+                    )
+                    state.endOptions.isEmpty() -> DialogHint("暂无可选结束时间")
+                    else -> TimeOptionGrid(
+                        options = state.endOptions,
+                        selected = state.selectedEnd,
+                        enabled = { option ->
+                            option.submissionValue != null && option.submissionValue != "-1"
+                        },
+                        onSelect = onEndSelected,
+                    )
+                }
+            }
+
+            state.selectionMessage?.let { message ->
+                Text(message, fontSize = 12.sp, lineHeight = 18.sp, color = c.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookingConfirmDialog(
+    state: LibReservationState,
+    onReturn: () -> Unit,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val c = MiuixTheme.colorScheme
+    MiuixAlertDialog(
+        show = true,
+        title = "确认预约",
+        summary = "请核对日期、阅览室、座位和时段。",
+        confirmText = if (state.submitting) "提交中…" else "确认预约",
+        onConfirm = onConfirm,
+        dismissText = if (state.submitting) null else "返回修改",
+        onDismissRequest = onDismissRequest,
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ConfirmRow("日期", shortDateLabel(state.date))
+            ConfirmRow("阅览室", floorPrefix(state.floor) + state.roomName.ifBlank { "阅览室" })
+            ConfirmRow("座位", state.seat?.number.orEmpty())
+            ConfirmRow(
+                "时段",
+                (state.selectedStart?.label.orEmpty() + " – " + state.selectedEnd?.label.orEmpty()).trim(),
+            )
+            Spacer(Modifier.height(2.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.surfaceContainerHigh)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    "预约成功后，请在预约开始后到馆通过闸机或自助预约机线下签到。本应用不提供代签到；未按时签到可能产生违约记录。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            }
+            if (state.submitting) {
+                LoadingRow("正在校验并提交，请勿重复操作…")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmRow(label: String, value: String) {
+    val c = MiuixTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, fontSize = 12.sp, color = c.onSurfaceVariantSummary, modifier = Modifier.width(52.dp))
+        Text(
+            value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = c.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun TimeOptionGrid(
+    options: List<LibTimeOption>,
+    selected: LibTimeOption?,
+    enabled: (LibTimeOption) -> Boolean,
+    onSelect: (LibTimeOption) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { option ->
+                    TimeOptionChip(
+                        label = option.label,
+                        selected = selected?.id == option.id && selected.label == option.label,
+                        enabled = enabled(option),
+                        onClick = { onSelect(option) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeOptionChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = MiuixTheme.colorScheme
+    Box(
+        modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) c.primary else c.surfaceContainerHigh)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = when {
+                !enabled -> c.disabledOnSurface
+                selected -> c.onPrimary
+                else -> c.onSurface
+            },
+        )
+    }
+}
+
+@Composable
+private fun DialogRetryMessage(message: String, onRetry: () -> Unit) {
+    val c = MiuixTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(message, fontSize = 12.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
+        Text(
+            "重试",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = c.primary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRetry)
+                .padding(vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun DialogHint(text: String) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(vertical = 6.dp),
+    )
 }
 
 @Composable
@@ -585,14 +1480,25 @@ private fun SeatFilterChip(
 }
 
 @Composable
-private fun ChunkedSeatGrid(seats: List<LibSeat>) {
+private fun ChunkedSeatGrid(
+    seats: List<LibSeat>,
+    bookingEnabled: Boolean,
+    onSeatClick: (LibSeat) -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         seats.chunked(6).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEach { seat -> SeatCell(seat, Modifier.weight(1f)) }
+                row.forEach { seat ->
+                    SeatCell(
+                        seat = seat,
+                        enabled = bookingEnabled && seat.available && !seat.local,
+                        onClick = { onSeatClick(seat) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -600,44 +1506,146 @@ private fun ChunkedSeatGrid(seats: List<LibSeat>) {
 }
 
 @Composable
-private fun SeatCell(seat: LibSeat, modifier: Modifier = Modifier) {
-    SeatTile(seat, modifier.height(42.dp))
+private fun SeatCell(
+    seat: LibSeat,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SeatTile(seat, enabled, onClick, modifier.height(58.dp))
+}
+
+private enum class SeatVisualState {
+    FREE,
+    AWAY,
+    OCCUPIED,
+    DISABLED,
+    LOCAL,
+}
+
+private data class SeatAppearance(
+    val background: Color,
+    val foreground: Color,
+    val border: Color,
+    val statusText: String?,
+    val hatched: Boolean = false,
+)
+
+private fun seatVisualState(seat: LibSeat): SeatVisualState = when {
+    !seat.enabled -> SeatVisualState.DISABLED
+    seat.local -> SeatVisualState.LOCAL
+    seat.available -> SeatVisualState.FREE
+    seat.status == "AWAY" -> SeatVisualState.AWAY
+    else -> SeatVisualState.OCCUPIED
 }
 
 @Composable
-private fun SeatTile(seat: LibSeat, modifier: Modifier) {
+private fun seatAppearance(state: SeatVisualState): SeatAppearance {
     val c = MiuixTheme.colorScheme
-    val away = seat.status == "AWAY"
-    val bg = when {
-        !seat.enabled -> c.surfaceContainerHigh
-        seat.available -> c.primary.copy(alpha = 0.16f)
-        away -> c.secondaryContainer
-        else -> c.surfaceContainerHigh
-    }
-    val fg = when {
-        !seat.enabled -> c.disabledOnSurface
-        seat.available -> c.primary
-        away -> c.onSecondaryContainer
-        else -> c.onSurfaceVariantSummary
-    }
-    val hasAttr = seat.window || seat.power || seat.computer
-    Column(
-        modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            seat.number,
-            fontSize = 11.sp,
-            fontWeight = if (seat.available) FontWeight.Medium else FontWeight.Normal,
-            color = fg,
-            maxLines = 1,
+    val dark = c.surface.luminance() < 0.5f
+    return when (state) {
+        SeatVisualState.FREE -> SeatAppearance(
+            background = c.primary.copy(alpha = if (dark) 0.24f else 0.16f),
+            foreground = c.primary,
+            border = c.primary.copy(alpha = 0.55f),
+            statusText = null,
         )
-        if (hasAttr) {
-            Spacer(Modifier.height(1.dp))
-            SeatAttrIcons(seat, fg.copy(alpha = 0.82f), iconSize = 12.dp, gap = 2.dp)
+        SeatVisualState.AWAY -> SeatAppearance(
+            background = if (dark) Color(0xFF4A3700) else Color(0xFFFFEAB0),
+            foreground = if (dark) Color(0xFFFFD166) else Color(0xFF7A4A00),
+            border = if (dark) Color(0xFFE1AB24) else Color(0xFFC98A00),
+            statusText = "暂离",
+        )
+        SeatVisualState.OCCUPIED -> SeatAppearance(
+            background = c.errorContainer,
+            foreground = c.onErrorContainer,
+            border = c.error.copy(alpha = 0.72f),
+            statusText = "占用",
+        )
+        SeatVisualState.DISABLED -> SeatAppearance(
+            background = c.surfaceContainerHigh,
+            foreground = c.onSurfaceVariantSummary,
+            border = c.onSurfaceVariantSummary.copy(alpha = 0.55f),
+            statusText = "停用",
+            hatched = true,
+        )
+        SeatVisualState.LOCAL -> SeatAppearance(
+            background = c.surfaceContainerHigh,
+            foreground = c.onSurfaceVariantSummary,
+            border = c.onSurfaceVariantSummary.copy(alpha = 0.38f),
+            statusText = "馆内",
+        )
+    }
+}
+
+@Composable
+private fun SeatTile(
+    seat: LibSeat,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val state = seatVisualState(seat)
+    val appearance = seatAppearance(state)
+    val shape = RoundedCornerShape(8.dp)
+    val hasAttr = seat.window || seat.power || seat.computer
+    Box(
+        modifier
+            .clip(shape)
+            .background(appearance.background)
+            .border(1.dp, appearance.border, shape)
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        if (appearance.hatched) {
+            SeatHatch(Modifier.fillMaxSize(), appearance.border.copy(alpha = 0.24f))
+        }
+        Column(
+            Modifier.align(Alignment.Center).padding(horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                seat.number,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (state == SeatVisualState.FREE) FontWeight.SemiBold else FontWeight.Medium,
+                color = appearance.foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            appearance.statusText?.let { status ->
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    status,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appearance.foreground,
+                    maxLines = 1,
+                )
+            }
+            if (hasAttr) {
+                Spacer(Modifier.height(1.dp))
+                SeatAttrIcons(seat, appearance.foreground.copy(alpha = 0.86f), iconSize = 12.dp, gap = 2.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeatHatch(modifier: Modifier, color: Color) {
+    Canvas(modifier) {
+        val stroke = 1.dp.toPx()
+        val gap = 7.dp.toPx()
+        var x = -size.height
+        while (x <= size.width) {
+            drawLine(
+                color = color,
+                start = Offset(x, size.height),
+                end = Offset(x + size.height, 0f),
+                strokeWidth = stroke,
+            )
+            x += gap
         }
     }
 }
@@ -718,16 +1726,23 @@ private fun AttrLegend() {
 }
 
 @Composable
-private fun LegendDot(label: String, bg: Color, fg: Color) {
+private fun LegendDot(label: String, state: SeatVisualState) {
+    val appearance = seatAppearance(state)
+    val shape = RoundedCornerShape(4.dp)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .size(12.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(bg),
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(label, fontSize = 11.sp, color = fg)
+                .size(14.dp)
+                .clip(shape)
+                .background(appearance.background)
+                .border(1.dp, appearance.border, shape),
+        ) {
+            if (appearance.hatched) {
+                SeatHatch(Modifier.fillMaxSize(), appearance.border.copy(alpha = 0.24f))
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurface)
     }
 }
 
@@ -887,10 +1902,19 @@ private fun StatusBadge(status: String, large: Boolean = false) {
 }
 
 @Composable
-private fun CurrentReservationCard(r: LibReservation) {
+private fun CurrentReservationCard(
+    r: LibReservation,
+    actionsEnabled: Boolean,
+    onAction: (LibManagementOperation) -> Unit,
+) {
     val c = MiuixTheme.colorScheme
     val s = r.status.uppercase()
     val active = s.isBlank() || s in setOf("RESERVE", "CHECK_IN", "AWAY")
+    val operations = if (r.id.isBlank()) {
+        emptyList()
+    } else {
+        LibReservationManagementProtocol.supportedOperations(r.status)
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
@@ -922,11 +1946,75 @@ private fun CurrentReservationCard(r: LibReservation) {
                 fontSize = 13.sp,
                 color = c.onSurfaceVariantSummary,
             )
+            val awayText = listOf(
+                if (r.awayBegin.isNotBlank()) "暂离 " + r.awayBegin else "",
+                if (r.awayEnd.isNotBlank()) "返回 " + r.awayEnd else "",
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            if (awayText.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    awayText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = c.onSurfaceVariantSummary,
+                )
+            }
             if (r.message.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(r.message, fontSize = 12.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
             }
+            if (operations.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    operations.forEach { operation ->
+                        ManagementActionChip(
+                            operation = operation,
+                            enabled = actionsEnabled,
+                            onClick = { onAction(operation) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ManagementActionChip(
+    operation: LibManagementOperation,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = MiuixTheme.colorScheme
+    val destructive = operation == LibManagementOperation.CANCEL ||
+        operation == LibManagementOperation.END
+    Box(
+        modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.surfaceContainerHigh)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            operation.title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = when {
+                !enabled -> c.disabledOnSurface
+                destructive -> c.error
+                else -> c.primary
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
     }
 }
 
@@ -980,8 +2068,47 @@ private fun ViolationRow(v: LibViolation) {
     }
 }
 
-private fun reservationTitle(r: LibReservation): String =
+private fun reservationLocationText(r: LibReservation): String =
     r.location.ifBlank { if (r.seatNumber.isNotBlank()) "座位 " + r.seatNumber else "图书馆座位" }
+
+private fun reservationTargetSummary(r: LibReservation): String =
+    listOf(
+        shortDateLabel(r.date),
+        listOf(r.begin, r.end).filter { it.isNotBlank() }.joinToString(" – "),
+        reservationLocationText(r),
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+
+private fun managementConfirmTitle(operation: LibManagementOperation): String = when (operation) {
+    LibManagementOperation.CANCEL -> "确认取消预约"
+    LibManagementOperation.LEAVE -> "确认暂离"
+    LibManagementOperation.RETURN -> "确认返回场馆"
+    LibManagementOperation.END -> "确认提前结束"
+    LibManagementOperation.RENEW -> "确认续约"
+}
+
+private fun managementConfirmButton(operation: LibManagementOperation): String = when (operation) {
+    LibManagementOperation.CANCEL -> "确认取消预约"
+    LibManagementOperation.LEAVE -> "确认暂离"
+    LibManagementOperation.RETURN -> "确认返回"
+    LibManagementOperation.END -> "确认结束使用"
+    LibManagementOperation.RENEW -> "确认续约"
+}
+
+private fun managementConfirmNotice(operation: LibManagementOperation): String = when (operation) {
+    LibManagementOperation.CANCEL ->
+        "取消后该预约将失效，如需使用需重新预约。首次到馆签到仍需通过闸机或自助预约机完成。"
+    LibManagementOperation.LEAVE ->
+        "暂离后请留意场馆暂离时限，超时可能产生违约记录。本应用不代签到。"
+    LibManagementOperation.RETURN ->
+        "返回用于暂离后恢复使用；首次到馆签到仍需通过闸机或自助预约机完成。"
+    LibManagementOperation.END ->
+        "提前结束后本时段预约将关闭。首次到馆签到仍需通过闸机或自助预约机完成。"
+    LibManagementOperation.RENEW ->
+        "续约结束时间来自图书馆系统当前有效选项；首次到馆签到仍需线下完成。"
+}
+
+private fun reservationTitle(r: LibReservation): String =
+    reservationLocationText(r)
 
 private fun reservationTimeText(r: LibReservation): String {
     val date = if (r.date.isNotBlank()) shortDateLabel(r.date) else ""

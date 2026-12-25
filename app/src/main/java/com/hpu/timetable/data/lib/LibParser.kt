@@ -7,6 +7,57 @@ import java.util.Locale
 /** 图书馆接口 JSON 解析：字段名按 SPA 实际读取的键来，同时兼容几种常见的包装层 */
 object LibParser {
 
+    /** 解析 startTimesForSeat / endTimesForSeat 的时段列表，保留服务端原生 id。 */
+    fun parseTimeOptions(root: JSONObject, key: String): List<LibTimeOption> =
+        LibTimeOptionsParser.parse(toPlainJson(root), key)
+
+    /** GET /rest/v2/settings：只有布尔 false 才表示无需验证码。 */
+    fun parseSettings(root: JSONObject): LibSettings {
+        val data = root.optJSONObject("data") ?: error("图书馆设置缺少 data")
+        return LibSettingsParser.parse(toPlainJson(data))
+    }
+
+    /** 写请求响应只取顶层的 code/status/message，是否成功由纯逻辑分类器判定。 */
+    fun parseBookingResponseFields(body: String): LibBookingResponseFields? {
+        if (!body.trimStart().startsWith("{")) return null
+        val json = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            return null
+        }
+        val code = when (val value = json.opt("code")) {
+            null, JSONObject.NULL -> ""
+            else -> value.toString().trim()
+        }
+        val status = when (val value = json.opt("status")) {
+            null, JSONObject.NULL -> null
+            is Boolean -> if (value) "success" else "failure"
+            is String -> when (value.trim().lowercase(Locale.ROOT)) {
+                "success", "true", "ok", "0" -> "success"
+                "fail", "failure", "false" -> "failure"
+                else -> value.trim()
+            }
+            else -> value.toString().trim()
+        }
+        val message = json.optString("message").ifBlank { json.optString("msg") }
+        return LibBookingResponseFields(code = code, status = status, message = message)
+    }
+
+    private fun toPlainJson(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> LinkedHashMap<String, Any?>().apply {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, toPlainJson(value.opt(key)))
+            }
+        }
+        is JSONArray -> ArrayList<Any?>().apply {
+            for (i in 0 until value.length()) add(toPlainJson(value.opt(i)))
+        }
+        else -> value
+    }
+
     fun parseFilters(data: JSONObject): LibFilters {
         val dates = ArrayList<String>()
         data.optJSONArray("dates")?.let { arr ->
@@ -83,6 +134,7 @@ object LibParser {
                 if (number.isBlank()) continue
                 val status = str(item, "status").trim().uppercase(Locale.ROOT)
                 val enabled = item.optBoolean("enabled", true) && status != "NOSELECT"
+                val local = item.optBoolean("local", false)
                 val floor = str(item, "floor")
                     .ifBlank { str(item, "floorName") }
                     .ifBlank { str(item, "floor_name") }
@@ -98,10 +150,11 @@ object LibParser {
                     status = status,
                     enabled = enabled,
                     floor = floor.trim(),
-                    available = enabled && (status == "FREE" || status == "YESSELECT"),
+                    available = enabled && !local && (status == "FREE" || status == "YESSELECT"),
                     window = item.optBoolean("window", false),
                     power = item.optBoolean("power", false),
                     computer = item.optBoolean("computer", false),
+                    local = local,
                     row = row,
                     col = col,
                 )
@@ -146,16 +199,18 @@ object LibParser {
         val number = str(item, "name").ifBlank { str(item, "seatName") }
         val status = str(item, "status").trim().uppercase(Locale.ROOT).ifBlank { "FREE" }
         val enabled = item.optBoolean("enabled", true) && status != "NOSELECT"
+        val local = item.optBoolean("local", false)
         return LibSeat(
             id = id,
             number = number,
             status = status,
             enabled = enabled,
             floor = str(item, "floor"),
-            available = enabled && (status == "FREE" || status == "YESSELECT"),
+            available = enabled && !local && (status == "FREE" || status == "YESSELECT"),
             window = item.optBoolean("window", false),
             power = item.optBoolean("power", false),
             computer = item.optBoolean("computer", false),
+            local = local,
         )
     }
 
@@ -265,6 +320,8 @@ object LibParser {
                 .ifBlank { str(o, "bookingStatus") },
             receipt = str(o, "receipt"),
             message = str(o, "message"),
+            awayBegin = str(o, "awayBegin"),
+            awayEnd = str(o, "awayEnd"),
         )
     }
 
